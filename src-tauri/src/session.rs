@@ -225,7 +225,9 @@ impl Session {
             let _ = keeper.thread.join();
         }
         // A search reads files of the folder being closed; nobody is waiting
-        // for what it finds.
+        // for what it finds - nor for a search an ask waiting behind it would
+        // begin, which would hold what was read while the next folder opens.
+        self.searches.stops.fetch_add(1, Ordering::SeqCst);
         if let Ok(state) = self.shared.read() {
             if let Some(searching) = &state.searching {
                 searching.cancel();
@@ -2840,7 +2842,7 @@ pub async fn duplicates(arena: u64, basis: SizeBasis, limit: u32, whole: bool, s
     let searches = Arc::clone(&session.searches);
     // Read now, before waiting for a search running: a stop said after this
     // ask is one the reader said to it.
-    let asked = searches.stops.load(Ordering::Relaxed);
+    let asked = searches.stops.load(Ordering::SeqCst);
     let limit = if whole { usize::MAX } else { limit as usize };
     tauri::async_runtime::spawn_blocking(move || copies_of(&shared, &found, &searches, asked, arena, basis, limit))
         .await
@@ -2854,7 +2856,7 @@ pub async fn duplicates(arena: u64, basis: SizeBasis, limit: u32, whole: bool, s
 /// When the session lock is poisoned.
 #[tauri::command]
 pub fn cancel_search(session: tauri::State<'_, Session>) -> Result<(), String> {
-    session.searches.stops.fetch_add(1, Ordering::Relaxed);
+    session.searches.stops.fetch_add(1, Ordering::SeqCst);
     let state = session.shared.read().map_err(poisoned)?;
     if let Some(searching) = &state.searching {
         searching.cancel();
@@ -2950,7 +2952,7 @@ fn current_copies(shared: &RwLock<State>, found: &Mutex<Option<Found>>, searches
         }
     };
     let mut hashes = searches.hashes.lock().map_err(poisoned)?;
-    if searches.stops.load(Ordering::Relaxed) != asked {
+    if searches.stops.load(Ordering::SeqCst) != asked {
         return Err("stopped".to_owned());
     }
     let searching = Searching::new();
@@ -2960,6 +2962,12 @@ fn current_copies(shared: &RwLock<State>, found: &Mutex<Option<Found>>, searches
             state.searching = Some(Arc::clone(&searching));
         }
     });
+    // A stop counts first and then looks for the search to cancel: said
+    // between the look above and the search being where it is looked for,
+    // it is seen here.
+    if searches.stops.load(Ordering::SeqCst) != asked {
+        searching.cancel();
+    }
     let outcome = duplicates::find(sets, &mut hashes, &searching);
     drop(hashes);
     set(shared, |state| {
@@ -4505,6 +4513,18 @@ mod tests {
         // Searched again, nothing is left to link.
         let again = copies_of(&shared, &found, &searches, 1, 0, SizeBasis::Logical, 10).expect("searched");
         assert_eq!(again.count, 0);
+    }
+
+    #[test]
+    fn closing_the_folder_stops_every_search_asked_of_it() {
+        // An ask waiting behind a search would otherwise begin one of its
+        // own once the first stopped, and hold what was read while the next
+        // folder opens.
+        let dir = tempfile::tempdir().expect("a folder");
+        let session = Session::new(dir.path(), dir.path());
+        let asked = session.searches.stops.load(Ordering::SeqCst);
+        session.close();
+        assert_ne!(session.searches.stops.load(Ordering::SeqCst), asked);
     }
 
     fn set_version(shared: &RwLock<State>, version: u64) {
