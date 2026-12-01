@@ -8,6 +8,19 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.18.0] - 2026-12-01
+
+### Bug Fixes
+- Stop the asks waiting behind a search when the folder closes
+
+### Documentation
+- Say in the README's status what v0.18 brings
+
+### Features
+- Take dowel 1.2 and let the sort buttons take the heading's capitals
+- Find the reader's copies and make a copy a second name of the file kept
+- List the copies in a folder and link the ones picked
+
 ## [0.17.0] - 2026-11-22
 
 ### Documentation

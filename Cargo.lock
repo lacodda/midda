@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "midda-core"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "blake3",
  "gix",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "midda-desktop"
-version = "0.17.0"
+version = "0.18.0"
 dependencies = [
  "midda-core",
  "png",
