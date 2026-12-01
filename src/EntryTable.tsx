@@ -213,9 +213,7 @@ export function EntryTable({ view, arena, version, parentId, total, sort, basis,
           column={column.key}
           sort={sorted}
           onSortChange={(key) => onSortChange(key as SortKey)}
-          // A button takes no case from the heading it is in (the stylesheet's
-          // reset), and the grid's headings are set in capitals.
-          className={column.numeric ? 'w-[calc(100%+0.5rem)] justify-end uppercase' : 'w-[calc(100%+0.5rem)] uppercase'}
+          className={column.numeric ? 'w-[calc(100%+0.5rem)] justify-end' : 'w-[calc(100%+0.5rem)]'}
         >
           {column.label}
         </TableSortButton>
