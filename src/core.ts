@@ -193,6 +193,31 @@ export interface SessionState {
   compressing: CompressingRow | null
   /** A deletion running now, and how far it is. */
   deleting: DeletingRow | null
+  /** A search for copies running now, and how far it is. */
+  searching: SearchingRow | null
+  /** Copies being linked now, and how far it is. */
+  linking: LinkingRow | null
+}
+
+/** How far a search for copies is. Mirrors `SearchingRow`. */
+export interface SearchingRow {
+  /** Files read, whole or their first block, and the bytes read. */
+  files: number
+  bytes: number
+  /** What there is to read, as far as is known: it grows once the first
+   * blocks say which files to read whole. */
+  of: number
+}
+
+/** How far linking copies is. Mirrors `LinkingRow`. */
+export interface LinkingRow {
+  /** The copy in hand. */
+  path: string
+  items: number
+  done: number
+  /** Bytes compared so far, and what the copies read as. */
+  bytes: number
+  of: number
 }
 
 /** How far a deletion is. Mirrors `DeletingRow`. */
@@ -763,6 +788,102 @@ export function deleteFindings(arena: number, picks: Pick[]): Promise<DeletedRow
 /** Asks the deletion running to stop after the file it is on. */
 export function cancelDelete(): Promise<void> {
   return invoke<void>('cancel_delete')
+}
+
+/** One file of a set of copies. Mirrors `CopyRow`. */
+export interface CopyRow {
+  id: number
+  path: string
+  size: Size
+  modified: number | null
+  /** How many names it has on the volume: one with more is kept, never
+   * linked - its bytes would stay under the others. */
+  names: number
+}
+
+/** Files that hold the same bytes, the one kept by default first. Mirrors
+ * `CopiesRow`. */
+export interface CopiesRow {
+  key: string
+  /** The file kept unless the reader says otherwise. */
+  kept: CopyRow
+  /** Every file, that one first. */
+  files: CopyRow[]
+  /** What the copies take, and what linking them to the first gives back. */
+  holds: Size
+  frees: Size
+}
+
+/** The reader's files that are copies of each other. Mirrors
+ * `CopiesSummary`. */
+export interface CopiesSummary {
+  arena: number
+  version: number
+  sets: CopiesRow[]
+  count: number
+  copies: number
+  holds: Size
+  frees: Size
+  more: number
+  moreFrees: Size
+  unread: number
+  firstUnread: string | null
+  /** Why the volume cannot give a file a second name, when it cannot. */
+  refused: string | null
+  /** The shortest file looked at, in bytes. */
+  smallest: number
+}
+
+/** The copies picked of one set, and the file they become names of.
+ * Mirrors `LinkPick`. */
+export interface LinkPick {
+  kept: number
+  copies: number[]
+}
+
+/** What linking one copy did. Mirrors `LinkedItem`. */
+export interface LinkedItem {
+  path: string
+  kept: string
+  freed: number
+  /** Why it was not linked, when it was not. */
+  unlinked: string | null
+}
+
+/** What linking the copies picked did. Mirrors `LinkedRow`. */
+export interface LinkedRow {
+  items: LinkedItem[]
+  linked: number
+  freed: number
+  stopped: boolean
+}
+
+/** The reader's files in the folder as it is in `arena` that are copies of
+ * each other: `limit` sets, or every one with `whole`. The first ask
+ * reads the files, and `scanProgress` says how far it is. */
+export function duplicates(arena: number, basis: SizeBasis, limit: number, whole: boolean): Promise<CopiesSummary> {
+  return invoke<CopiesSummary>('duplicates', { arena, basis, limit, whole })
+}
+
+/** Stops the search for copies running, and every ask waiting for it. */
+export function cancelSearch(): Promise<void> {
+  return invoke<void>('cancel_search')
+}
+
+/** Whether a refusal means the reader stopped the search. */
+export function isStopped(cause: unknown): boolean {
+  return cause === 'stopped'
+}
+
+/** Makes each copy picked a second name of the file kept for it, once it is
+ * checked byte for byte, and reads both again. */
+export function linkCopies(arena: number, picks: LinkPick[]): Promise<LinkedRow> {
+  return invoke<LinkedRow>('link_copies', { arena, picks })
+}
+
+/** Asks the linking running to stop. */
+export function cancelLink(): Promise<void> {
+  return invoke<void>('cancel_link')
 }
 
 /** What midda has deleted, the latest first, `limit` of it. */

@@ -5,6 +5,7 @@ import {
   describeCleaned,
   describeCompressed,
   describeDeleted,
+  describeLinked,
   describeDiskFile,
   describeLastOpened,
   describeStratum,
@@ -726,5 +727,34 @@ describe('describeRulesFile', () => {
     expect(describeRulesFile({ rules: 2, places: 1, keeps: 3 })).toBe('2 rules, 1 place, 3 keeps')
     expect(describeRulesFile({ rules: 0, places: 0, keeps: 1 })).toBe('1 keep')
     expect(describeRulesFile({ rules: 0, places: 0, keeps: 0 })).toBe('nothing in it yet')
+  })
+})
+
+describe('describeLinked', () => {
+  const mb = 1024 ** 2
+
+  it('says how many are names of the file kept now and what came back', () => {
+    const linked = { items: [{ path: 'C:/work/backup/a.jpg', unlinked: null }], linked: 1, freed: 3 * mb, stopped: false }
+    expect(describeLinked(linked, 'C:/work')).toBe('1 copy is a name of the file kept now: 3.0 MB back on disk.')
+  })
+
+  it('names the first copy not linked, and why', () => {
+    const linked = {
+      items: [
+        { path: 'C:/work/b/a.jpg', unlinked: null },
+        { path: 'C:/work/c/a.jpg', unlinked: 'it or the kept file is open in another program' },
+        { path: 'C:/work/d/a.jpg', unlinked: 'it is not the same as the kept file any more' },
+      ],
+      linked: 1,
+      freed: mb,
+      stopped: false,
+    }
+    expect(describeLinked(linked, 'C:/work')).toBe(
+      '1 copy is a name of the file kept now: 1.0 MB back on disk. 2 were not; c/a.jpg: it or the kept file is open in another program.',
+    )
+  })
+
+  it('says it was stopped, and that nothing was linked when nothing was', () => {
+    expect(describeLinked({ items: [], linked: 0, freed: 0, stopped: true }, 'C:/work')).toBe('Stopped before the end. Nothing was linked.')
   })
 })

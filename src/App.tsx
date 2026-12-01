@@ -694,6 +694,8 @@ export default function App() {
               comparison={comparison}
               compressing={session?.compressing ?? null}
               deleting={session?.deleting ?? null}
+              searching={session?.searching ?? null}
+              linking={session?.linking ?? null}
               shape={shapes[view]}
               onShape={(shape) => setShapes((shapes) => ({ ...shapes, [view]: shape }))}
               onOpenPlace={openPlace}

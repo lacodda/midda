@@ -840,3 +840,36 @@ export function describeDeleted(deleted: DeletedFacts, basis: 'allocated' | 'log
 function upperFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
+
+/** What linking copies did, as much as is said of it. */
+export interface LinkedFacts {
+  items: { path: string; unlinked: string | null }[]
+  linked: number
+  /** What came back on disk: what each copy linked took. */
+  freed: number
+  stopped: boolean
+}
+
+/**
+ * What linking copies did, said once it has run: how many are names of the
+ * file kept now and what came back on disk, then the ones that were not
+ * linked - the first by name, with why. Measured on disk always: a copy's
+ * bytes are what its allocation was.
+ */
+export function describeLinked(linked: LinkedFacts, root: string): string {
+  const parts: string[] = []
+  if (linked.linked > 0) {
+    const one = linked.linked === 1
+    parts.push(`${formatCount(linked.linked)} ${one ? 'copy is a name' : 'copies are names'} of the file kept now: ${formatBytes(linked.freed)} back on disk.`)
+  } else {
+    parts.push('Nothing was linked.')
+  }
+  const refused = linked.items.filter((item) => item.unlinked !== null)
+  const first = refused[0]
+  if (first !== undefined) {
+    const where = relativeTo(root, first.path)
+    parts.push(refused.length === 1 ? `${where} was not: ${first.unlinked}.` : `${formatCount(refused.length)} were not; ${where}: ${first.unlinked}.`)
+  }
+  const told = parts.join(' ')
+  return linked.stopped ? `Stopped before the end. ${told}` : told
+}

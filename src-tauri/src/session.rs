@@ -43,10 +43,15 @@
 //! ask what is inside each and what compacting it gives back, read from the
 //! files once per version of the tree; and of Docker's engine, what it keeps
 //! that nothing uses (ADR 0015).
+//!
+//! And which of the reader's files are copies of each other: read once, in
+//! the background, when the window first asks, and afterwards only what
+//! changed - and each copy the reader picks made a second name of the file
+//! kept, once it is checked byte for byte (ADR 0021).
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -58,6 +63,7 @@ use midda_core::consumers::story::{self, Story};
 use midda_core::consumers::{self, Classified, Consumer, Summary};
 use midda_core::delete::{self, Removed, Way};
 use midda_core::deletions::{Deletion, Log};
+use midda_core::duplicates::{self, Hashes, Searching, Unlinked};
 use midda_core::fresh::since::{Change, Changes};
 use midda_core::fresh::store::{self, Unusable};
 use midda_core::growth::{self, Growers};
@@ -95,8 +101,21 @@ pub struct Session {
     seen: Arc<Mutex<Kept>>,
     /// What was deleted, and how each comes back.
     deletions: Arc<Log>,
+    /// What searching for copies has read, and the word to stop.
+    searches: Arc<Searches>,
     /// Where the reader's own rules files are (`crate::own`).
     rules_folder: PathBuf,
+}
+
+/// What searching the open folder for copies keeps between searches.
+#[derive(Default)]
+struct Searches {
+    /// What was read of each file: held for as long as a search runs, so a
+    /// second ask waits for the first and then reads nothing it read.
+    hashes: Mutex<Hashes>,
+    /// How many times the reader said stop: an ask made before the last
+    /// stop is not a search to begin once the one running has stopped.
+    stops: AtomicU64,
 }
 
 /// What the rules say of one version of the open folder's tree: worked out
@@ -121,6 +140,15 @@ struct Found {
     settled: Option<Arc<Vec<Settled>>>,
     /// What of each entry has been untouched for a year, once asked.
     untouched: Option<Arc<Untouched>>,
+    /// The reader's files that are copies of each other, once asked.
+    copies: Option<Arc<Copied>>,
+}
+
+/// What a search for copies found in one version of the tree.
+struct Copied {
+    found: duplicates::Found,
+    /// Why the volume cannot give a file a second name, when it cannot.
+    refused: Option<String>,
 }
 
 impl Session {
@@ -143,6 +171,7 @@ impl Session {
             found: Arc::new(Mutex::new(None)),
             seen: Arc::new(Mutex::new(Kept::default())),
             deletions: Arc::new(Log::at(data.join("deletions.jsonl"))),
+            searches: Arc::new(Searches::default()),
             rules_folder,
         }
     }
@@ -195,6 +224,16 @@ impl Session {
             }
             let _ = keeper.thread.join();
         }
+        // A search reads files of the folder being closed; nobody is waiting
+        // for what it finds.
+        if let Ok(state) = self.shared.read() {
+            if let Some(searching) = &state.searching {
+                searching.cancel();
+            }
+            if let Some(linking) = &state.linking {
+                linking.progress.cancel();
+            }
+        }
     }
 }
 
@@ -242,6 +281,10 @@ struct State {
     compressing: Option<Compressing>,
     /// A deletion running now.
     deleting: Option<Deleting>,
+    /// A search for copies running now.
+    searching: Option<Arc<Searching>>,
+    /// Copies being linked now.
+    linking: Option<Linking>,
     /// The rules the folder is surveyed with: the reader's own and midda's.
     rules: crate::own::Rules,
     /// The reader's own files, and how each read.
@@ -260,6 +303,18 @@ struct Compressing {
 struct Deleting {
     progress: Arc<Progress>,
     /// What the entries picked read as, in all.
+    of: u64,
+    /// How many were picked, and how many are done.
+    items: u64,
+    done: u64,
+    path: PathBuf,
+}
+
+/// Copies being linked: how far, out of how much, and the copy in hand.
+struct Linking {
+    /// Counts the bytes compared.
+    progress: Arc<Progress>,
+    /// What the copies picked read as, in all.
     of: u64,
     /// How many were picked, and how many are done.
     items: u64,
@@ -442,6 +497,36 @@ pub struct SessionState {
     pub compressing: Option<CompressingRow>,
     /// A deletion running now, and how far it is.
     pub deleting: Option<DeletingRow>,
+    /// A search for copies running now, and how far it is.
+    pub searching: Option<SearchingRow>,
+    /// Copies being linked now, and how far it is.
+    pub linking: Option<LinkingRow>,
+}
+
+/// How far a search for copies is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchingRow {
+    /// Files read, whole or their first block, and the bytes read.
+    pub files: u64,
+    pub bytes: u64,
+    /// What there is to read, as far as is known: what the first blocks
+    /// leave to read whole is added once they are read.
+    pub of: u64,
+}
+
+/// How far linking copies is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkingRow {
+    /// The copy in hand.
+    pub path: String,
+    /// Copies picked, and done.
+    pub items: u64,
+    pub done: u64,
+    /// Bytes compared so far, and what the copies read as.
+    pub bytes: u64,
+    pub of: u64,
 }
 
 /// How far a compression is.
@@ -715,6 +800,9 @@ fn open_anew(state: &mut State, root: &Path) {
 #[tauri::command]
 pub fn start_scan(path: String, session: tauri::State<'_, Session>) -> Result<(), String> {
     session.close();
+    // What was read of another folder's files is no help here: let go once
+    // a search of it, stopped by the close, has let go of it.
+    *session.searches.hashes.lock().map_err(poisoned)? = Hashes::default();
     let root = PathBuf::from(path);
     open_anew(&mut *session.shared.write().map_err(poisoned)?, &root);
 
@@ -822,6 +910,18 @@ pub fn scan_progress(session: tauri::State<'_, Session>) -> Result<SessionState,
             files: deleting.progress.entries(),
             bytes: deleting.progress.bytes(),
             of: deleting.of,
+        }),
+        searching: state.searching.as_ref().map(|searching| SearchingRow {
+            files: searching.files(),
+            bytes: searching.bytes(),
+            of: searching.of(),
+        }),
+        linking: state.linking.as_ref().map(|linking| LinkingRow {
+            path: linking.path.to_string_lossy().into_owned(),
+            items: linking.items,
+            done: linking.done,
+            bytes: linking.progress.bytes(),
+            of: linking.of,
         }),
     })
 }
@@ -1564,6 +1664,7 @@ fn with_found<T>(state: &State, found: &Mutex<Option<Found>>, tree: &Tree, read:
             disks: None,
             settled: None,
             untouched: None,
+            copies: None,
         });
     }
     Ok(read(found.as_mut().expect("worked out above")))
@@ -2304,6 +2405,9 @@ fn compress_in(shared: &RwLock<State>, found: &Mutex<Option<Found>>, arena: u64,
         if state.compressing.is_some() {
             return Err("a compression is running already".to_owned());
         }
+        if state.linking.is_some() {
+            return Err("copies are being linked; compress once it is done".to_owned());
+        }
         let tree = tree_of(&state, View::Index, Some(arena))?.tree();
         let id = checked(tree, id)?;
         let classified = with_found(&state, found, tree, |found| classified_in(found, tree))?;
@@ -2461,6 +2565,9 @@ fn delete_in(
         }
         if state.compressing.is_some() {
             return Err("a compression is running; delete once it is done".to_owned());
+        }
+        if state.linking.is_some() {
+            return Err("copies are being linked; delete once it is done".to_owned());
         }
         let tree = tree_of(&state, View::Index, Some(arena))?.tree();
         // The findings the window picked from are those of the tree as it is
@@ -2658,6 +2765,412 @@ pub async fn deletion_log(limit: u32, session: tauri::State<'_, Session>) -> Res
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// One file of a set of copies, as the window lists it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyRow {
+    /// The file, in the tree of the folder as it is.
+    pub id: u32,
+    pub path: String,
+    pub size: Size,
+    pub modified: Option<i64>,
+    /// How many names it has on the volume: one with more is kept, never
+    /// linked - its bytes would stay under the others.
+    pub names: u32,
+}
+
+/// Files that hold the same bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopiesRow {
+    /// What tells this set from the others: the start of its hash.
+    pub key: String,
+    /// The file kept unless the reader says otherwise.
+    pub kept: CopyRow,
+    /// Every file, that one first.
+    pub files: Vec<CopyRow>,
+    /// What the copies take, and what linking them to the first gives back.
+    pub holds: Size,
+    pub frees: Size,
+}
+
+/// The reader's files that are copies of each other.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopiesSummary {
+    pub arena: u64,
+    /// The version of the tree these are of.
+    pub version: u64,
+    /// The sets whose linking gives most back first, up to the limit asked.
+    pub sets: Vec<CopiesRow>,
+    /// How many sets, and how many copies beside the files kept.
+    pub count: u64,
+    pub copies: u64,
+    pub holds: Size,
+    pub frees: Size,
+    /// The sets past those listed: how many, and what they give back.
+    pub more: u64,
+    pub more_frees: Size,
+    /// The files that could not be read, and the first of them with why.
+    pub unread: u64,
+    pub first_unread: Option<String>,
+    /// Why the volume cannot give a file a second name, when it cannot:
+    /// then nothing is linked, and nothing is said to come back.
+    pub refused: Option<String>,
+    /// The shortest file looked at.
+    pub smallest: u64,
+}
+
+/// The reader's files in the folder as it is that are copies of each other,
+/// the sets whose linking gives most back on `basis` first, `limit` of them
+/// - all of them with `whole`. The first ask reads the files, which takes
+/// as long as the disk takes; the window follows it in `scan_progress`. An
+/// ask after reads only the files that changed since.
+///
+/// # Errors
+///
+/// `stale` when `arena` is not the tree on screen; `stopped` when the
+/// reader stopped the search, or stopped one running when this was asked.
+#[tauri::command]
+pub async fn duplicates(arena: u64, basis: SizeBasis, limit: u32, whole: bool, session: tauri::State<'_, Session>) -> Result<CopiesSummary, String> {
+    let shared = Arc::clone(&session.shared);
+    let found = Arc::clone(&session.found);
+    let searches = Arc::clone(&session.searches);
+    // Read now, before waiting for a search running: a stop said after this
+    // ask is one the reader said to it.
+    let asked = searches.stops.load(Ordering::Relaxed);
+    let limit = if whole { usize::MAX } else { limit as usize };
+    tauri::async_runtime::spawn_blocking(move || copies_of(&shared, &found, &searches, asked, arena, basis, limit))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Stops the search for copies running, and every ask waiting for it.
+///
+/// # Errors
+///
+/// When the session lock is poisoned.
+#[tauri::command]
+pub fn cancel_search(session: tauri::State<'_, Session>) -> Result<(), String> {
+    session.searches.stops.fetch_add(1, Ordering::Relaxed);
+    let state = session.shared.read().map_err(poisoned)?;
+    if let Some(searching) = &state.searching {
+        searching.cancel();
+    }
+    Ok(())
+}
+
+fn copies_of(
+    shared: &RwLock<State>,
+    found: &Mutex<Option<Found>>,
+    searches: &Searches,
+    asked: u64,
+    arena: u64,
+    basis: SizeBasis,
+    limit: usize,
+) -> Result<CopiesSummary, String> {
+    let (version, copied) = current_copies(shared, found, searches, asked, arena)?;
+    let refused = copied.refused.is_some();
+    let frees = |copies: &duplicates::Copies| if refused { Size::zero() } else { copies.frees() };
+    let mut sets: Vec<&duplicates::Copies> = copied.found.copies.iter().collect();
+    sets.sort_by(|a, b| {
+        basis
+            .of(frees(b))
+            .cmp(&basis.of(frees(a)))
+            .then_with(|| basis.of(b.holds()).cmp(&basis.of(a.holds())))
+            .then_with(|| a.files[0].path.cmp(&b.files[0].path))
+    });
+    let mut summary = CopiesSummary {
+        arena,
+        version,
+        sets: Vec::new(),
+        count: sets.len() as u64,
+        copies: 0,
+        holds: Size::zero(),
+        frees: Size::zero(),
+        more: 0,
+        more_frees: Size::zero(),
+        unread: copied.found.unread.len() as u64,
+        first_unread: copied.found.unread.first().map(|unread| format!("{}: {}", unread.path.display(), unread.why)),
+        refused: copied.refused.clone(),
+        smallest: duplicates::SMALLEST,
+    };
+    for set in sets {
+        summary.copies += set.files.len() as u64 - 1;
+        summary.holds.add(set.holds());
+        summary.frees.add(frees(set));
+        if summary.sets.len() < limit {
+            let files: Vec<CopyRow> = set
+                .files
+                .iter()
+                .map(|file| CopyRow {
+                    id: file.id,
+                    path: file.path.to_string_lossy().into_owned(),
+                    size: file.size,
+                    modified: file.modified.and_then(millis),
+                    names: file.links,
+                })
+                .collect();
+            summary.sets.push(CopiesRow {
+                key: set.digest[..8].iter().map(|byte| format!("{byte:02x}")).collect(),
+                kept: files[0].clone(),
+                files,
+                holds: set.holds(),
+                frees: frees(set),
+            });
+        } else {
+            summary.more += 1;
+            summary.more_frees.add(frees(set));
+        }
+    }
+    Ok(summary)
+}
+
+/// The copies in the tree on screen and the version they are of - found
+/// once per version, reading only what [`Searches`] does not know yet. The
+/// files are read with no lock on the tree held.
+fn current_copies(shared: &RwLock<State>, found: &Mutex<Option<Found>>, searches: &Searches, asked: u64, arena: u64) -> Result<(u64, Arc<Copied>), String> {
+    let (version, rules, sets, refused) = {
+        let state = shared.read().map_err(poisoned)?;
+        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let held = with_found(&state, found, tree, |found| match &found.copies {
+            Some(copied) => Ok(Arc::clone(copied)),
+            None => Err((Arc::clone(&found.rules), classified_in(found, tree))),
+        })?;
+        match held {
+            Ok(copied) => return Ok((state.version, copied)),
+            Err((rules, classified)) => (
+                state.version,
+                rules,
+                duplicates::candidates(tree, &classified),
+                duplicates::refused_on(tree.root_path()),
+            ),
+        }
+    };
+    let mut hashes = searches.hashes.lock().map_err(poisoned)?;
+    if searches.stops.load(Ordering::Relaxed) != asked {
+        return Err("stopped".to_owned());
+    }
+    let searching = Searching::new();
+    let ours = |state: &State| state.searching.as_ref().is_some_and(|held| Arc::ptr_eq(held, &searching));
+    set(shared, |state| {
+        if state.arena == arena {
+            state.searching = Some(Arc::clone(&searching));
+        }
+    });
+    let outcome = duplicates::find(sets, &mut hashes, &searching);
+    drop(hashes);
+    set(shared, |state| {
+        if ours(state) {
+            state.searching = None;
+        }
+    });
+    let copied = Arc::new(Copied {
+        found: outcome.map_err(|error| match error {
+            midda_core::Error::Cancelled => "stopped".to_owned(),
+            error => error.to_string(),
+        })?,
+        refused,
+    });
+    if let Some(held) = found
+        .lock()
+        .map_err(poisoned)?
+        .as_mut()
+        .filter(|held| held.arena == arena && held.version == version && Arc::ptr_eq(&held.rules, &rules))
+    {
+        held.copies = Some(Arc::clone(&copied));
+    }
+    Ok((version, copied))
+}
+
+/// The copies the reader picked of one set, and the file they become names
+/// of.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPick {
+    pub kept: u32,
+    pub copies: Vec<u32>,
+}
+
+/// What linking one copy did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedItem {
+    pub path: String,
+    pub kept: String,
+    /// What came back on disk: what the copy took.
+    pub freed: u64,
+    /// Why it was not linked, when it was not.
+    pub unlinked: Option<String>,
+}
+
+/// What linking the copies picked did.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedRow {
+    /// Each copy, in the order they were linked.
+    pub items: Vec<LinkedItem>,
+    pub linked: u64,
+    /// What came back on disk, in all.
+    pub freed: u64,
+    /// The reader stopped it before the end.
+    pub stopped: bool,
+}
+
+/// Makes each copy picked a second name of the file kept for it, once it is
+/// checked to hold the same bytes ([`duplicates::link`]), and reads both
+/// again, so the tree counts the file once. One linking at a time, and none
+/// while a deletion or a compression runs; the window follows it in
+/// `scan_progress`.
+///
+/// The ids are of `arena`, and need not be of the version the window listed
+/// them from: what matters is checked on the volume at the moment of
+/// linking, byte for byte.
+///
+/// # Errors
+///
+/// `stale` when `arena` is not the tree on screen or an entry is gone; when
+/// nothing is picked, the volume cannot link, or something else is running.
+#[tauri::command]
+pub async fn link_copies(arena: u64, picks: Vec<LinkPick>, session: tauri::State<'_, Session>) -> Result<LinkedRow, String> {
+    let shared = Arc::clone(&session.shared);
+    tauri::async_runtime::spawn_blocking(move || link_in(&shared, arena, &picks))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Asks the linking running to stop before the next copy, or in the middle
+/// of comparing one.
+///
+/// # Errors
+///
+/// When the session lock is poisoned.
+#[tauri::command]
+pub fn cancel_link(session: tauri::State<'_, Session>) -> Result<(), String> {
+    let state = session.shared.read().map_err(poisoned)?;
+    if let Some(linking) = &state.linking {
+        linking.progress.cancel();
+    }
+    Ok(())
+}
+
+/// One copy picked, worked out before anything is linked: the file kept,
+/// the copy, and what the copy reads as.
+type Linkable = (PathBuf, PathBuf, u64);
+
+fn link_in(shared: &RwLock<State>, arena: u64, picks: &[LinkPick]) -> Result<LinkedRow, String> {
+    let progress = Progress::new();
+    let plan = {
+        let mut state = shared.write().map_err(poisoned)?;
+        if state.linking.is_some() {
+            return Err("copies are being linked already".to_owned());
+        }
+        if state.deleting.is_some() || state.compressing.is_some() {
+            return Err("a deletion or a compression is running; link once it is done".to_owned());
+        }
+        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        if let Some(refusal) = duplicates::refused_on(tree.root_path()) {
+            return Err(refusal);
+        }
+        let plan = plan_links(tree, picks)?;
+        if plan.is_empty() {
+            return Err("nothing is picked".to_owned());
+        }
+        state.linking = Some(Linking {
+            progress: Arc::clone(&progress),
+            of: plan.iter().map(|(_, _, length)| length).sum(),
+            items: plan.len() as u64,
+            done: 0,
+            path: plan[0].1.clone(),
+        });
+        plan
+    };
+    let outcome = link_all(shared, &plan, &progress);
+    set(shared, |state| {
+        if state.linking.as_ref().is_some_and(|linking| Arc::ptr_eq(&linking.progress, &progress)) {
+            state.linking = None;
+        }
+    });
+    outcome
+}
+
+/// What each pick links, each copy once and never to itself.
+fn plan_links(tree: &Tree, picks: &[LinkPick]) -> Result<Vec<Linkable>, String> {
+    let mut plan: Vec<Linkable> = Vec::new();
+    let mut seen = HashSet::new();
+    for pick in picks {
+        let kept = checked(tree, pick.kept)?;
+        if tree.node(kept).is_directory() {
+            return Err("stale".to_owned());
+        }
+        for &copy in &pick.copies {
+            let copy = checked(tree, copy)?;
+            if tree.node(copy).is_directory() {
+                return Err("stale".to_owned());
+            }
+            if copy == kept || !seen.insert(copy) {
+                continue;
+            }
+            plan.push((tree.path_of(kept), tree.path_of(copy), tree.node(copy).size.logical));
+        }
+    }
+    Ok(plan)
+}
+
+/// Links each of `plan`, and reads the two files of each again.
+fn link_all(shared: &RwLock<State>, plan: &[Linkable], progress: &Progress) -> Result<LinkedRow, String> {
+    let mut row = LinkedRow::default();
+    for (kept, copy, _) in plan {
+        if progress.cancelled() {
+            row.stopped = true;
+            break;
+        }
+        if let Some(linking) = shared.write().map_err(poisoned)?.linking.as_mut() {
+            linking.path.clone_from(copy);
+        }
+        let done = duplicates::link(kept, copy, progress);
+        // Both again, at once: the copy is a name of the kept file now, and
+        // the kept file has one name more - the tree counts it once only
+        // when it knows both.
+        let observed = {
+            let state = shared.read().map_err(poisoned)?;
+            state.index.as_ref().map(|index| index.observe([kept.clone(), copy.clone()]))
+        };
+        {
+            let mut state = shared.write().map_err(poisoned)?;
+            if let Some(observed) = observed
+                && let Some(index) = state.index.as_mut()
+            {
+                index.apply(observed);
+                state.version += 1;
+                state.applied_at = Some(SystemTime::now());
+            }
+            if let Some(linking) = state.linking.as_mut() {
+                linking.done += 1;
+            }
+        }
+        let item = |freed: u64, unlinked: Option<String>| LinkedItem {
+            path: copy.to_string_lossy().into_owned(),
+            kept: kept.to_string_lossy().into_owned(),
+            freed,
+            unlinked,
+        };
+        match done {
+            Ok(freed) => {
+                row.linked += 1;
+                row.freed += freed;
+                row.items.push(item(freed, None));
+            }
+            Err(Unlinked::Stopped) => {
+                row.stopped = true;
+                break;
+            }
+            Err(why) => row.items.push(item(0, Some(why.say()))),
+        }
+    }
+    Ok(row)
 }
 
 /// Whether a folder is one of `units`: none are, when there are none.
@@ -3915,5 +4428,86 @@ mod tests {
         assert!(Arc::ptr_eq(&state.rules.0, &before), "the same set reads the next folder");
         assert_eq!(state.own.len(), 1);
         assert_eq!((state.arena, state.root.as_deref()), (1, Some(Path::new("C:/other"))));
+    }
+
+    #[test]
+    fn copies_are_found_linked_and_then_counted_once_as_a_fresh_scan_counts_them() {
+        // Not in the system's temporary folder: what is in it is Windows',
+        // and only the reader's own files are searched for copies. Spelled
+        // without `..`: a tree rooted at such a path is never brought up to
+        // date (the volume is asked of verbatim paths, which take `..`
+        // literally), and linking reads both files again through it.
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the workspace").join("target");
+        std::fs::create_dir_all(&target).expect("the build's folder");
+        let dir = tempfile::tempdir_in(&target).expect("a folder");
+        let root = dir.path();
+        let length = (1 << 20) + 5;
+        let bytes: Vec<u8> = (0..length).map(|at| u8::try_from(at * 7 % 251).expect("a byte")).collect();
+        let mut other = bytes.clone();
+        other[0] ^= 1;
+        for (path, bytes, days) in [("photos/a.jpg", &bytes, 900), ("backup/a.jpg", &bytes, 10), ("other/b.jpg", &other, 10)] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+            std::fs::write(&path, bytes).expect("write");
+            let file = std::fs::File::options().write(true).open(&path).expect("open");
+            file.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).expect("dated");
+        }
+        let shared = opened(index_of(root));
+        let found = nothing_found();
+        let searches = Searches::default();
+
+        let summary = copies_of(&shared, &found, &searches, 0, 0, SizeBasis::Logical, 10).expect("searched");
+        if let Some(refusal) = &summary.refused {
+            eprintln!("skipped: {refusal}");
+            return;
+        }
+        assert_eq!((summary.count, summary.copies, summary.unread), (1, 1, 0), "b.jpg is as long, and not the same");
+        let set = &summary.sets[0];
+        let names: Vec<String> = set.files.iter().map(|file| file.path.replace('\\', "/")).collect();
+        assert!(
+            names[0].ends_with("photos/a.jpg") && names[1].ends_with("backup/a.jpg"),
+            "the older is kept: {names:?}"
+        );
+        assert_eq!(summary.frees.logical, length as u64);
+
+        // Asked again of the same tree, it is not searched again.
+        assert!(found.lock().expect("lock").as_ref().is_some_and(|held| held.copies.is_some()));
+
+        // A stop said after an ask was made: the ask does not begin a search.
+        searches.stops.fetch_add(1, Ordering::Relaxed);
+        set_version(&shared, 3);
+        assert_eq!(
+            copies_of(&shared, &found, &searches, 0, 0, SizeBasis::Logical, 10).expect_err("stopped"),
+            "stopped"
+        );
+
+        let before = shared.read().expect("read").index.as_ref().expect("an index").tree().root().size;
+        let linked = link_in(
+            &shared,
+            0,
+            &[LinkPick {
+                kept: set.files[0].id,
+                copies: vec![set.files[1].id],
+            }],
+        )
+        .expect("linked");
+        assert_eq!((linked.linked, linked.stopped), (1, false), "{linked:?}");
+        assert!(linked.items[0].unlinked.is_none() && linked.freed >= length as u64);
+
+        let state = shared.read().expect("read");
+        assert!(state.linking.is_none());
+        let tree = state.index.as_ref().expect("an index").tree();
+        assert_eq!(tree.root().size.logical, before.logical - length as u64, "the copy is counted once");
+        let fresh = WalkScanner::new().scan(root, &Progress::default()).expect("scan");
+        assert_eq!(fresh.root().size, tree.root().size, "as a fresh scan counts it");
+        drop(state);
+
+        // Searched again, nothing is left to link.
+        let again = copies_of(&shared, &found, &searches, 1, 0, SizeBasis::Logical, 10).expect("searched");
+        assert_eq!(again.count, 0);
+    }
+
+    fn set_version(shared: &RwLock<State>, version: u64) {
+        set(shared, |state| state.version = version);
     }
 }

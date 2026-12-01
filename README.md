@@ -29,6 +29,8 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 **Rules of your own.** What midda knows is data, in the format your own rules are written in: put a file in midda's rules folder and it is tried first. Keep a finding once - the `target` that holds the build you hand out - and it is never listed again. Downloads moved to `D:` is still Downloads. See [the rules](https://github.com/lacodda/midda/blob/main/docs/rules.md).
 
+**Copies, made one file.** Your files of a megabyte or more that hold the same bytes - a photo library copied "to be safe", an archive downloaded twice - found by length, then by content. A copy is not deleted: checked byte for byte, it becomes a second name of the file kept, its path still opens the same contents, and the space it took comes back.
+
 **Deleting, written down.** Pick what can go - an entry, or a whole group - and confirm one list that names both ways: what comes back as it was is deleted for good, since the Recycle Bin would only move it; what may not goes to the bin, and is never deleted instead when the bin will not take it. Deleting a careful one for good is asked about twice. Every deletion is measured and logged with how it comes back: `pnpm install`, and the folder to run it in.
 
 ## Install

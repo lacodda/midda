@@ -2,23 +2,39 @@ import { useEffect, useState } from 'react'
 
 import { Segment, SegmentedControl } from '@/components/ui/segmented-control'
 import { ComparisonReport } from '@/ComparisonReport'
+import { Duplicates } from '@/Duplicates'
 import { EntryTable } from '@/EntryTable'
 import { Layers } from '@/Layers'
 import { SafeToDelete } from '@/SafeToDelete'
 import { TopGrowth } from '@/TopGrowth'
 import { Treemap } from '@/Treemap'
 import { WhatFills } from '@/WhatFills'
-import type { ChangesSummary, ComparisonSummary, CompressingRow, DeletingRow, Row, ScanResult, Size, SizeBasis, Sort, SortKey, View } from '@/core'
+import type {
+  ChangesSummary,
+  ComparisonSummary,
+  CompressingRow,
+  DeletingRow,
+  LinkingRow,
+  Row,
+  ScanResult,
+  SearchingRow,
+  Size,
+  SizeBasis,
+  Sort,
+  SortKey,
+  View,
+} from '@/core'
 import { findings, growthOf, pick, sizeOf } from '@/core'
 import { describeChanges, describeComparison, describeOverhead, describeScan, explainSize, formatBytes, formatCount, formatSigned } from '@/format'
 
 /**
  * How a view is shown: the folder's tree, with the picture; who is eating
  * the disk, as a list, and - a comparison only - the page of what came back
- * and from where; or - the folder as it is only - what fills it, and what
- * can go. In the view of what is untouched, `top` is its fossils.
+ * and from where; or - the folder as it is only - what fills it, what can
+ * go, and which of its files are copies of each other. In the view of what
+ * is untouched, `top` is its fossils.
  */
-export type Shape = 'top' | 'tree' | 'report' | 'fills' | 'safe'
+export type Shape = 'top' | 'tree' | 'report' | 'fills' | 'safe' | 'copies'
 
 interface RowsProps {
   /** Which tree is shown: the folder as it is, or what was written lately. */
@@ -38,6 +54,9 @@ interface RowsProps {
   compressing: CompressingRow | null
   /** A deletion running now, as the session says - followed on the page of what can go. */
   deleting: DeletingRow | null
+  /** A search for copies running now, and copies being linked - followed on the page of copies. */
+  searching: SearchingRow | null
+  linking: LinkingRow | null
   /** How the view of growth on screen is shown. */
   shape: Shape
   onShape: (shape: Shape) => void
@@ -78,6 +97,8 @@ export function Rows({
   comparison,
   compressing,
   deleting,
+  searching,
+  linking,
   shape,
   onShape,
   onOpenPlace,
@@ -111,15 +132,15 @@ export function Rows({
       current = false
     }
   }, [view, arena, version, basis])
-  /** The switch between the folder's tree, what fills it, and what can go
-   * in it. */
+  /** The switch between the folder's tree, what fills it, what can go in
+   * it, and its copies. */
   const indexShapes = (
     <SegmentedControl
       aria-label="How to show the folder"
       className="ml-auto"
-      value={shape === 'safe' || shape === 'fills' ? shape : 'tree'}
+      value={shape === 'safe' || shape === 'fills' || shape === 'copies' ? shape : 'tree'}
       onValueChange={(next) => {
-        if (next === 'tree' || next === 'fills' || next === 'safe') onShape(next)
+        if (next === 'tree' || next === 'fills' || next === 'safe' || next === 'copies') onShape(next)
       }}
     >
       <Segment value="tree">Tree</Segment>
@@ -128,6 +149,7 @@ export function Rows({
         Safe to delete
         {canGo !== null && <span className="tabular ml-1.5 text-accent">{formatBytes(pick(canGo, basis))}</span>}
       </Segment>
+      <Segment value="copies">Duplicates</Segment>
     </SegmentedControl>
   )
   // In a comparison the bars are shares of what moved in the folder, as the
@@ -262,9 +284,15 @@ export function Rows({
         </div>
       )}
 
-      {view === 'index' && (shape === 'safe' || shape === 'fills') && (
+      {view === 'index' && (shape === 'safe' || shape === 'fills' || shape === 'copies') && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-xs text-dim">
-          <span className="text-sm text-text">{shape === 'safe' ? 'What can go, and how each comes back' : 'Who the space is for, and why it is full'}</span>
+          <span className="text-sm text-text">
+            {shape === 'safe'
+              ? 'What can go, and how each comes back'
+              : shape === 'fills'
+                ? 'Who the space is for, and why it is full'
+                : 'Copies of the same bytes, each made one file'}
+          </span>
           {indexShapes}
         </div>
       )}
@@ -273,6 +301,16 @@ export function Rows({
         <Layers arena={arena} version={version} basis={basis} root={trail[0]?.path ?? showing.path} compressing={compressing} onOpen={onOpenPlace} />
       ) : view === 'index' && shape === 'safe' ? (
         <SafeToDelete arena={arena} version={version} basis={basis} root={trail[0]?.path ?? showing.path} deleting={deleting} onOpen={onOpenPlace} />
+      ) : view === 'index' && shape === 'copies' ? (
+        <Duplicates
+          arena={arena}
+          version={version}
+          basis={basis}
+          root={trail[0]?.path ?? showing.path}
+          searching={searching}
+          linking={linking}
+          onOpen={onOpenPlace}
+        />
       ) : view === 'index' && shape === 'fills' ? (
         <WhatFills
           arena={arena}
