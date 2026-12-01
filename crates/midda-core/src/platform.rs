@@ -335,6 +335,27 @@ pub fn identity_of(path: &Path) -> Option<FileIdentity> {
     imp::interrogate(path)?.identity
 }
 
+/// Which file is at a path, how many names it has and what it occupies, as
+/// the file itself says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Named {
+    pub identity: Option<FileIdentity>,
+    pub links: Option<u32>,
+    pub allocated: Option<u64>,
+}
+
+/// Asks the file at `path` which file it is and how many names it has: what
+/// linking a copy to the file kept checks before and after
+/// ([`crate::duplicates::link`]). `None` when it cannot be opened at all.
+#[must_use]
+pub fn named(path: &Path) -> Option<Named> {
+    imp::interrogate(path).map(|opened| Named {
+        identity: opened.identity,
+        links: opened.links,
+        allocated: opened.allocated,
+    })
+}
+
 /// What the attribute bits say about why a size is the number it is.
 ///
 /// Read from the metadata the caller already has, with no handle: these are

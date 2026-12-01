@@ -94,6 +94,16 @@
 //! the command, and the folder to run it in. See
 //! `docs/adr/0018-deleting-what-the-rules-found.md`.
 //!
+//! # Copies
+//!
+//! What no rule names can still be there twice. [`duplicates`] finds the
+//! reader's files of a megabyte or more that hold the same bytes - by
+//! length, then by a BLAKE3 hash of the first block and of the whole, with
+//! what was read kept between searches - and makes a copy a second name of
+//! the file kept, once the two are compared byte for byte: the path stays,
+//! the space comes back. Nothing is deleted. See
+//! `docs/adr/0021-copies-become-one-file.md`.
+//!
 //! # The age of the layers
 //!
 //! A disk lies in layers. [`layers`] says how old they are - a folder's bytes
@@ -134,6 +144,7 @@ pub mod compress;
 pub mod consumers;
 pub mod delete;
 pub mod deletions;
+pub mod duplicates;
 pub mod error;
 pub mod fresh;
 pub mod growth;

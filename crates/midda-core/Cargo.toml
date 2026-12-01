@@ -28,6 +28,11 @@ serde_json = "1"
 # writing - git's own `status` refreshes the index. furca reads repositories
 # with the same crate and version; only what reading needs is taken.
 gix = { version = "0.90.0", default-features = false, features = ["sha1", "status"] }
+# Which files of one length are copies of each other (duplicates): a hash
+# fast enough that the disk, not the sum, is what a search waits on, and
+# wide enough that two different files never share one. Linking checks
+# byte for byte anyway; the hash only says which files to compare.
+blake3 = "1.8.9"
 
 [target.'cfg(windows)'.dependencies]
 # Allocated size, compression and sparseness are not in `std::fs::Metadata`:
