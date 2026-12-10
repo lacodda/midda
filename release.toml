@@ -7,8 +7,8 @@
 [project]
 name = "midda"
 changelog = "CHANGELOG.md"
-# The window and its core carry one version: the workspace root (for both
-# crates and the path dependency between them), the frontend's package, and
+# The window, the command line and their core carry one version: the workspace
+# root (for every crate and the path dependency between them), the frontend's package, and
 # the bundle Tauri builds.
 manifests = ["Cargo.toml", "package.json", "src-tauri/tauri.conf.json"]
 # ADRs record what happened: the versions they name are history.
@@ -28,7 +28,8 @@ workflow = "ci.yml"
 publish = "release.yml"
 
 # The file the tag's release page has to carry, built by release.yml: the
-# window, unpacked and run as it is. Checked after the publish.
+# window and the command line, unpacked and run as they are. Checked after the
+# publish.
 [page]
 assets = [
     "midda-{tag}-x86_64-pc-windows-msvc.zip",
