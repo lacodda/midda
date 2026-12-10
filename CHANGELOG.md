@@ -8,6 +8,25 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.19.0] - 2026-12-10
+
+### Bug Fixes
+- Keep a root given with dots in it up to date
+
+### Build
+- Describe the command line as the product it is
+
+### CI
+- Put the command line in the release archive
+
+### Documentation
+- Record the command line and the index that travels in ADR 0022
+- Say in the README's status what v0.19 brings
+
+### Features
+- Open a disk written to a file, to look at and no more
+- Scan and clean from a terminal by the window's rules
+
 ## [0.18.0] - 2026-12-01
 
 ### Bug Fixes
