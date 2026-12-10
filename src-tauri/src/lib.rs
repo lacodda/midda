@@ -2,15 +2,16 @@
 //!
 //! The window owns no scanning logic. It opens a folder, polls how the read
 //! and the upkeep are going, and reads rows out of the tree — everything
-//! about what a byte means lives in the core, so the CLI and the MCP door of
-//! v0.19 get the same answers without a second implementation to keep in
-//! step.
+//! about what a byte means lives in the core, so the command line
+//! (`midda-cli`) gets the same answers without a second implementation to
+//! keep in step.
 
 mod elevate;
 mod own;
 mod session;
 mod volumes;
 
+use midda_core::home::Home;
 use tauri::Manager as _;
 
 /// Build and run the desktop application.
@@ -25,22 +26,23 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .setup(|app| {
-            // Indexes and snapshots are kept beside the WebView's own data,
-            // in the user's local application data: they are pictures of
-            // this machine's disk, not documents, and do not roam.
-            let data = app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("midda"));
-            // The reader's own rules are what they want of any disk, and roam
-            // with them.
-            let config = app.path().app_config_dir().unwrap_or_else(|_| data.clone());
-            app.manage(session::Session::new(&data, &config));
+            // Where the core says, so the command line keeps the same log
+            // and reads the same rules. The folders are the ones Tauri keeps
+            // the WebView's own data in.
+            let home = Home::of_this_account().unwrap_or_else(|| {
+                let otherwise = std::env::temp_dir().join("midda");
+                Home::at(otherwise.clone(), otherwise)
+            });
+            app.manage(session::Session::new(&home));
             show_if_the_page_never_does(app.handle());
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
-        .manage(elevate::Pending::new(launch.scan))
+        .manage(elevate::Pending::new(launch.open))
         .invoke_handler(tauri::generate_handler![
             volumes::list_volumes,
             session::start_scan,
+            session::open_picture,
             session::scan_progress,
             session::cancel_scan,
             session::rescan,

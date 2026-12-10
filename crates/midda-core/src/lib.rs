@@ -2,8 +2,8 @@
 //! occupies it.
 //!
 //! Nothing in here knows about a window. The desktop shell calls [`scan`] and
-//! reads a [`Tree`]; a future CLI and the MCP door of v0.19 call the same
-//! thing. One core, several doors.
+//! reads a [`Tree`]; the command line (`midda-cli`) calls the same thing, and
+//! the MCP door will. One core, several doors.
 //!
 //! # Two numbers, not one
 //!
@@ -28,9 +28,8 @@
 //!
 //! The same children come back as an ordered page for a table ([`order`]) and
 //! as rectangles for a picture ([`treemap`]). Both orders are decided here, so
-//! the list and the map agree about which thing is the big one — and the CLI
-//! and the MCP door of v0.19 get the same two answers without a second
-//! implementation of either.
+//! the list and the map agree about which thing is the big one — and any other
+//! door gets the same two answers without a second implementation of either.
 //!
 //! # Two scanners, one trait
 //!
@@ -94,6 +93,17 @@
 //! the command, and the folder to run it in. See
 //! `docs/adr/0018-deleting-what-the-rules-found.md`.
 //!
+//! # Several doors
+//!
+//! What the window and the command line both do is here, once. [`findings`]
+//! takes a finding from the rule that names it to the line in the log that
+//! says it went; [`report`] says what a whole picture says in one document;
+//! [`home`] is where midda keeps its log and reads the reader's own rules,
+//! whichever door is asked. An index written to a file by one computer is
+//! read on another ([`fresh::store::load_file`]) as a picture: looked at, and
+//! nothing at its paths here touched. See
+//! `docs/adr/0022-a-command-line-and-an-index-that-travels.md`.
+//!
 //! # Copies
 //!
 //! What no rule names can still be there twice. [`duplicates`] finds the
@@ -146,14 +156,17 @@ pub mod delete;
 pub mod deletions;
 pub mod duplicates;
 pub mod error;
+pub mod findings;
 pub mod fresh;
 pub mod growth;
+pub mod home;
 pub mod layers;
 pub mod links;
 pub mod mft;
 pub mod order;
 pub mod platform;
 pub mod recycled;
+pub mod report;
 pub mod rules;
 pub mod scanner;
 pub mod shell;

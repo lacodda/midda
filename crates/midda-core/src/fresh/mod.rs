@@ -76,14 +76,29 @@ impl Index {
     /// An index over a tree just read in full.
     #[must_use]
     pub fn new(tree: Tree, scanned_at: SystemTime) -> Self {
-        let long = platform::long_path(tree.root_path());
+        let mut index = Self::read_back(tree, scanned_at);
+        index.spell_out();
+        index
+    }
+
+    /// An index over a tree read out of a file, with nothing asked of the
+    /// folder it names: the file may have come from another computer, and
+    /// what is at that path on this one is not what it describes - nor is a
+    /// share it names anything to connect to because somebody sent a file.
+    fn read_back(tree: Tree, scanned_at: SystemTime) -> Self {
         Self {
             groups: Groups::of(&tree),
-            spelled: (long != tree.root_path()).then_some(long),
+            spelled: None,
             tree,
             scanned_at,
             journal: None,
         }
+    }
+
+    /// Asks the volume how it spells the scanned folder.
+    fn spell_out(&mut self) {
+        let long = platform::long_path(self.tree.root_path());
+        self.spelled = (long != self.tree.root_path()).then_some(long);
     }
 
     /// The names leading from the scanned folder down to `path`, when `path`

@@ -63,6 +63,27 @@ pub fn count(count: u64) -> String {
     out
 }
 
+/// How long something took, as the window's `formatDuration` writes it:
+/// `0.8 s`, `12 s`, `2 min 5 s`. Tenths only under ten seconds, where they
+/// tell one scanner from the other.
+#[must_use]
+pub fn duration(millis: u64) -> String {
+    if millis < 100 {
+        return "under 0.1 s".to_owned();
+    }
+    #[allow(clippy::cast_precision_loss, reason = "a duration is shown to the second")]
+    let seconds = millis as f64 / 1000.0;
+    if seconds < 10.0 {
+        return format!("{:.1} s", rounded(seconds, 1));
+    }
+    let whole = (millis + 500) / 1000;
+    match (whole / 60, whole % 60) {
+        (0, seconds) => format!("{seconds} s"),
+        (minutes, 0) => format!("{minutes} min"),
+        (minutes, seconds) => format!("{minutes} min {seconds} s"),
+    }
+}
+
 /// `value` rounded to `digits` decimals, a half upwards - as JavaScript's
 /// `toFixed` rounds, where Rust's own formatting would round a half to even
 /// and write 2.2 where the window writes 2.3.
@@ -81,6 +102,20 @@ mod tests {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "test sizes are small and positive")]
     fn of(gigabytes: f64) -> u64 {
         (gigabytes * GB as f64) as u64
+    }
+
+    #[test]
+    fn a_duration_is_written_as_the_window_writes_it() {
+        for (millis, said) in [
+            (40, "under 0.1 s"),
+            (800, "0.8 s"),
+            (9_949, "9.9 s"),
+            (12_300, "12 s"),
+            (59_600, "1 min"),
+            (125_000, "2 min 5 s"),
+        ] {
+            assert_eq!(duration(millis), said, "{millis} ms");
+        }
     }
 
     #[test]

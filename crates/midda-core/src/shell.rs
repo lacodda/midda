@@ -23,6 +23,14 @@ pub fn known_folders() -> Vec<(KnownFolder, PathBuf)> {
         .collect()
 }
 
+/// Where this account's applications keep what is theirs: what stays on this
+/// machine, and what roams with the account. `None` when the system will not
+/// say.
+#[must_use]
+pub fn application_data() -> Option<(PathBuf, PathBuf)> {
+    imp::application_data()
+}
+
 /// The name of the account `sid` is - `ada` - when this machine can say: a
 /// deleted account, or one of a domain out of reach, has none.
 #[must_use]
@@ -41,21 +49,30 @@ mod imp {
     use windows_sys::Win32::Security::{LookupAccountSidW, PSID, SID_NAME_USE};
     use windows_sys::Win32::System::Com::CoTaskMemFree;
     use windows_sys::Win32::UI::Shell::{
-        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_LocalAppData, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_RoamingAppData,
+        FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
     };
     use windows_sys::core::{GUID, PWSTR};
 
     use crate::rules::pattern::KnownFolder;
 
     pub(super) fn known_folder(folder: KnownFolder) -> Option<PathBuf> {
-        let id: &GUID = match folder {
+        folder_at(match folder {
             KnownFolder::Desktop => &FOLDERID_Desktop,
             KnownFolder::Documents => &FOLDERID_Documents,
             KnownFolder::Downloads => &FOLDERID_Downloads,
             KnownFolder::Music => &FOLDERID_Music,
             KnownFolder::Pictures => &FOLDERID_Pictures,
             KnownFolder::Videos => &FOLDERID_Videos,
-        };
+        })
+    }
+
+    pub(super) fn application_data() -> Option<(PathBuf, PathBuf)> {
+        Some((folder_at(&FOLDERID_LocalAppData)?, folder_at(&FOLDERID_RoamingAppData)?))
+    }
+
+    /// Where the shell keeps the folder it knows by `id`, for this account.
+    fn folder_at(id: &GUID) -> Option<PathBuf> {
         let mut path: PWSTR = std::ptr::null_mut();
         // SAFETY: `id` is one of the shell's own constants; a null token asks
         // about this account; on success `path` is a NUL-terminated string
@@ -120,6 +137,18 @@ mod imp {
 
     pub(super) const fn known_folder(_folder: KnownFolder) -> Option<PathBuf> {
         None
+    }
+
+    /// Where the XDG base directories say, which is what a desktop there
+    /// follows.
+    pub(super) fn application_data() -> Option<(PathBuf, PathBuf)> {
+        let under = |variable: &str, otherwise: &str| {
+            std::env::var_os(variable)
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute())
+                .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(otherwise)))
+        };
+        Some((under("XDG_DATA_HOME", ".local/share")?, under("XDG_CONFIG_HOME", ".config")?))
     }
 
     pub(super) const fn account_name(_sid: &str) -> Option<String> {

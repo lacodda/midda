@@ -6,18 +6,32 @@
 //! which folder to scan as soon as it opens, so the reader does not have to
 //! pick it twice, and which process to wait for, so the elevated window does
 //! not open its WebView while the old one still holds the same data directory.
+//!
+//! The same line names an index file to open instead of a folder to scan:
+//! `midda-desktop disk.midx`, which is also what Explorer says when a file is
+//! dropped on the program or opened with it.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use midda_core::Acceleration;
+use midda_core::fresh::store::EXTENSION;
 use serde::{Deserialize, Serialize};
+
+/// What to put on screen as soon as the window opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind", content = "path")]
+pub enum Open {
+    /// A folder, scanned.
+    Folder(PathBuf),
+    /// An index read from a file.
+    Picture(PathBuf),
+}
 
 /// What this process was started to do.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Launch {
-    /// A folder to scan as soon as the window opens.
-    pub scan: Option<PathBuf>,
+    pub open: Option<Open>,
     /// A process to let finish before opening a window.
     pub after: Option<u32>,
 }
@@ -29,12 +43,20 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Launch {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--scan" => launch.scan = args.next().map(PathBuf::from),
+            "--scan" => launch.open = args.next().map(|path| Open::Folder(path.into())),
             "--after" => launch.after = args.next().and_then(|pid| pid.parse().ok()),
+            file if is_index(file) => launch.open = Some(Open::Picture(file.into())),
             _ => {}
         }
     }
     launch
+}
+
+/// Whether an argument is an index file, by its name.
+fn is_index(arg: &str) -> bool {
+    std::path::Path::new(arg)
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
 }
 
 /// One argument quoted the way `CommandLineToArgvW` — and so Rust's own
@@ -70,13 +92,13 @@ pub fn quote(arg: &str) -> String {
     quoted
 }
 
-/// The folder this launch was asked to scan, handed out once.
+/// What this launch was asked to open, handed out once.
 #[derive(Default)]
-pub struct Pending(Mutex<Option<PathBuf>>);
+pub struct Pending(Mutex<Option<Open>>);
 
 impl Pending {
-    pub fn new(scan: Option<PathBuf>) -> Self {
-        Self(Mutex::new(scan))
+    pub fn new(open: Option<Open>) -> Self {
+        Self(Mutex::new(open))
     }
 }
 
@@ -107,16 +129,16 @@ fn system_drive() -> PathBuf {
     PathBuf::from(format!("{drive}\\"))
 }
 
-/// The folder this window was started to scan, if any. Answers once: a window
+/// What this window was started to open, if anything. Answers once: a window
 /// reloaded later should not rescan by surprise.
 ///
 /// # Errors
 ///
 /// When the state lock is poisoned.
 #[tauri::command]
-pub fn launch_request(pending: tauri::State<'_, Pending>) -> Result<Option<String>, String> {
-    let mut scan = pending.0.lock().map_err(|_| "the launch state is poisoned".to_owned())?;
-    Ok(scan.take().map(|path| path.to_string_lossy().into_owned()))
+pub fn launch_request(pending: tauri::State<'_, Pending>) -> Result<Option<Open>, String> {
+    let mut open = pending.0.lock().map_err(|_| "the launch state is poisoned".to_owned())?;
+    Ok(open.take())
 }
 
 /// Starts this program again as an administrator, scanning `path`, and closes
@@ -239,10 +261,22 @@ mod tests {
         assert_eq!(
             launch,
             Launch {
-                scan: Some(PathBuf::from("C:\\")),
+                open: Some(Open::Folder(PathBuf::from("C:\\"))),
                 after: Some(4242),
             }
         );
+    }
+
+    #[test]
+    fn an_index_file_named_is_opened_as_a_picture() {
+        let launch = parse(args(&["midda-desktop.exe", "D:\\from ada\\disk.MIDX"]));
+        assert_eq!(launch.open, Some(Open::Picture(PathBuf::from("D:\\from ada\\disk.MIDX"))));
+        assert_eq!(
+            serde_json::to_value(launch.open).expect("JSON"),
+            serde_json::json!({ "kind": "picture", "path": "D:\\from ada\\disk.MIDX" }),
+            "what the window reads (`LaunchRequest` in src/core.ts)"
+        );
+        assert_eq!(parse(args(&["midda-desktop.exe", "notes.txt"])).open, None);
     }
 
     #[test]

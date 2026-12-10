@@ -24,6 +24,9 @@
 //! The same file, kept under another name, is a snapshot: a picture of the
 //! folder at a moment, compared later with another ([`crate::snapshot`]).
 //! One format for both — a snapshot is a saved index nobody brings up to date.
+//! And the same file again, written where the reader says by `midda scan
+//! --out`, is how a picture of one computer's disk is opened on another
+//! (ADR 0022).
 
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -42,6 +45,9 @@ use crate::tree::{Kind, Node, NodeId, ROOT, Tree};
 ///
 /// 2 (v0.14): whether the volume keeps access times, and each file's.
 pub const FORMAT: u32 = 2;
+
+/// What the name of an index file ends in.
+pub const EXTENSION: &str = "midx";
 
 const MAGIC: &[u8; 4] = b"MIDX";
 const TRAILER: &[u8; 4] = b"XDIM";
@@ -62,7 +68,7 @@ const HAS_ACCESSED: u8 = 1 << 5;
 /// has characters a file name cannot, and the path is inside the file anyway.
 #[must_use]
 pub fn file_for(directory: &Path, root: &Path) -> PathBuf {
-    directory.join(format!("{}.midx", name_for(root)))
+    directory.join(format!("{}.{EXTENSION}", name_for(root)))
 }
 
 /// What everything kept for `root` is named by: a hash of its path as the
@@ -189,6 +195,21 @@ pub enum Unusable {
     Replaced,
 }
 
+impl Unusable {
+    /// The same, said of a file somebody chose - an index written with
+    /// `midda scan --out`, here or on another computer - rather than of the
+    /// one midda keeps for a folder.
+    #[must_use]
+    pub fn of_a_file(&self) -> String {
+        match self {
+            Self::Missing => "there is no such file".to_owned(),
+            Self::OtherFormat => "it was written by a version of midda whose index this one does not read; scan the folder again with this version".to_owned(),
+            Self::Damaged(why) => format!("it does not read as an index: {why}"),
+            Self::Replaced => self.to_string(),
+        }
+    }
+}
+
 /// A saved index, read back.
 #[derive(Debug)]
 pub struct Saved {
@@ -204,7 +225,7 @@ pub struct Saved {
 ///
 /// Why it could not be used. Every reason is a reason to scan instead.
 pub fn load(directory: &Path, root: &Path) -> Result<Saved, Unusable> {
-    let saved = load_file(&file_for(directory, root))?;
+    let mut saved = load_file(&file_for(directory, root))?;
     if !same_folder(saved.index.tree().root_path(), root) {
         return Err(Unusable::Damaged("it describes another folder".into()));
     }
@@ -213,6 +234,9 @@ pub fn load(directory: &Path, root: &Path) -> Result<Saved, Unusable> {
     {
         return Err(Unusable::Replaced);
     }
+    // The folder here, about to be kept current: changes to it are reported
+    // under the volume's own spelling.
+    saved.index.spell_out();
     Ok(saved)
 }
 
@@ -220,7 +244,9 @@ pub fn load(directory: &Path, root: &Path) -> Result<Saved, Unusable> {
 /// whether or not that folder is still the one at its path.
 ///
 /// What a snapshot is read with: a picture of a folder since deleted and
-/// made again is still a picture of that path at that moment.
+/// made again is still a picture of that path at that moment. And what an
+/// index from another computer is read with, so nothing is asked of the
+/// folder it names.
 ///
 /// # Errors
 ///
@@ -508,7 +534,7 @@ fn read(input: &mut impl Read) -> Result<Saved, Problem> {
 
     tree.roll_up();
     tree.record_shared(shared);
-    let mut index = Index::new(tree, scanned_at);
+    let mut index = Index::read_back(tree, scanned_at);
     index.follow(journal);
     Ok(Saved { index, saved_at })
 }

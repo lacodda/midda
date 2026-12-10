@@ -4,7 +4,7 @@ import { DEFAULT_SORT, GROWTH_SORT, naturalDirection, toggleSort, type SortKey }
 /**
  * The toggle rule exists twice: here, so a header click reorders without
  * waiting on a round trip, and in `midda-core`'s `Sort::toggled`, which is what
- * the CLI and the MCP door of v0.19 will use. Two copies of a rule drift unless
+ * the CLI and the MCP door use. Two copies of a rule drift unless
  * something holds them together, so these assertions are deliberately the same
  * ones `order.rs` makes — a change to either side that is not made to both
  * leaves one of the two suites red.

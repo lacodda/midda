@@ -29,7 +29,7 @@ interface WhatFillsProps {
  * the places that hold the most of it (ADR 0014).
  *
  * The paragraph at the top is the answer to "why is it full", said once in
- * the core so the window, and later the CLI and an assistant, say the same
+ * the core so the window, the command line and an assistant say the same
  * sentence. It copies as Markdown with every consumer's places, to paste into
  * a chat as it is.
  */

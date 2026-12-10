@@ -156,10 +156,22 @@ export interface ScanResult {
   readAt: number | null
   /** Whether the volume keeps the time files were last opened. */
   accessKept: boolean
+  /** The file this was read from, when it is a picture of a disk - another
+   * computer's, perhaps - and not a folder of this one: it is looked at, and
+   * the core refuses to do anything more through it. */
+  picture: Picture | null
 }
 
-/** How the picture on screen is kept current. Mirrors `Mode`. */
-export type Mode = 'none' | 'journal' | 'watching' | 'still'
+/** The file a picture was read from. Mirrors `PictureRow`. */
+export interface Picture {
+  file: string
+  /** When it was written: the moment the picture is of. */
+  at: number | null
+}
+
+/** How the picture on screen is kept current. `picture` is one read from a
+ * file: nothing keeps it, and nothing could. Mirrors `Mode`. */
+export type Mode = 'none' | 'journal' | 'watching' | 'still' | 'picture'
 
 /** What the window says about how current its picture is. Mirrors `Freshness`. */
 export interface Freshness {
@@ -485,14 +497,31 @@ export function accelerate(path: string | null): Promise<void> {
   return invoke<void>('accelerate', { path })
 }
 
-/** The folder this window was started to scan, once; `null` after that. */
-export function launchRequest(): Promise<string | null> {
-  return invoke<string | null>('launch_request')
+/** What to open: a folder of this computer's, or a picture from a file.
+ * Mirrors `Open` in src-tauri/src/elevate.rs. */
+export interface LaunchRequest {
+  kind: 'folder' | 'picture'
+  path: string
+}
+
+/** What this window was started to open, once; `null` after that. */
+export function launchRequest(): Promise<LaunchRequest | null> {
+  return invoke<LaunchRequest | null>('launch_request')
 }
 
 /** Opens `path`: its saved index at once if there is one, then kept current. */
 export function startScan(path: string): Promise<void> {
   return invoke<void>('start_scan', { path })
+}
+
+/** What the name of an index file ends in. Mirrors `EXTENSION` in
+ * midda-core's fresh::store. */
+export const PICTURE_EXTENSION = 'midx'
+
+/** Opens the index in the file at `path`, written with `midda scan --out`
+ * here or on another computer: a picture to look at. */
+export function openPicture(path: string): Promise<void> {
+  return invoke<void>('open_picture', { path })
 }
 
 export function scanProgress(): Promise<SessionState> {
@@ -595,14 +624,15 @@ export type Risk = 'safe' | 'caution'
  * is in the folder - `taken` of the `of` entries in it - which stays. */
 export type Goes = { kind: 'whole' } | { kind: 'contents'; taken: number; of: number }
 
-/** A cache's own cleanup, before its tool is asked. Mirrors `CleanupRow`. */
+/** A cache's own cleanup, before its tool is asked. Mirrors `OwnCleanup`. */
 export interface CleanupRow {
   /** The command with the first of its tools: `pnpm store prune`. */
   line: string
   explain: string
 }
 
-/** One entry a rule found. Mirrors `FindingRow`. */
+/** One entry a rule found. Mirrors `FindingRow`, and `Described` in
+ * midda-core's findings, which it carries. */
 export interface FindingRow {
   /** The entry, in the tree of the folder as it is: for a folder that is
    * emptied, the folder. */
@@ -611,6 +641,7 @@ export interface FindingRow {
   /** The rule's id, and what it calls what it found. */
   rule: string
   name: string
+  group: Group
   risk: Risk
   /** What brings it back, when one command does. */
   command: string | null
@@ -665,6 +696,9 @@ export interface FindingsSummary {
   safe: Size
   /** What the findings to look at first free. */
   caution: Size
+  /** In a picture from a file, the entries a rule names that only their files
+   * could say more of, and which are not listed. */
+  unasked: number
 }
 
 /** Whether a cleanup would run on its folder. Mirrors `Reach`. */

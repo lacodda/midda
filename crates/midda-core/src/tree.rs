@@ -224,7 +224,7 @@ pub fn listing_order(a: &str, b: &str) -> Ordering {
 }
 
 /// Something the scan could not look at.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Skipped {
     pub path: PathBuf,
     /// The reason, already formatted: the error itself does not survive

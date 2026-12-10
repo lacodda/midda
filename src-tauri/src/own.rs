@@ -10,12 +10,12 @@
 //! saving one copies it out; removing one sends it to the Recycle Bin. A keep
 //! goes into `kept.toml`, the window's own file there.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use midda_core::rules::own::{self, KEPT, Kept};
+use midda_core::rules::RuleSet;
+use midda_core::rules::own::{self, KEPT, Kept, RulesFile};
 use midda_core::rules::pattern::{Known, written_as_rule};
-use midda_core::rules::{File, RuleSet};
 use serde::{Deserialize, Serialize};
 
 use crate::session::Session;
@@ -28,18 +28,6 @@ impl Default for Rules {
     fn default() -> Self {
         Self(Arc::new(RuleSet::shipped().clone()))
     }
-}
-
-/// One of the reader's files, as the window lists it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RulesFileRow {
-    pub name: String,
-    pub rules: u64,
-    pub places: u64,
-    pub keeps: u64,
-    /// Why it was not taken into the set, when it was not.
-    pub refused: Option<String>,
 }
 
 /// One keep, as the window lists it.
@@ -60,42 +48,8 @@ pub struct KeepRow {
 pub struct OwnRules {
     /// Where they are kept.
     pub folder: String,
-    pub files: Vec<RulesFileRow>,
+    pub files: Vec<RulesFile>,
     pub keeps: Vec<KeepRow>,
-}
-
-/// Reads the files in `folder` into a set with midda's: the set, and each
-/// file with how it read.
-#[must_use]
-pub fn load(folder: &Path) -> (Arc<RuleSet>, Vec<RulesFileRow>) {
-    let known = Known::of_this_account();
-    let read = own::read_folder(folder);
-    let texts: Vec<(String, String)> = read
-        .iter()
-        .filter_map(|(name, text)| text.as_ref().ok().map(|text| (name.clone(), text.clone())))
-        .collect();
-    let (set, refused) = RuleSet::with_own(&texts, &known);
-    let rows = read
-        .into_iter()
-        .map(|(name, text)| {
-            let why = match &text {
-                Err(why) => Some(why.clone()),
-                Ok(_) => refused.iter().find(|refused| refused.name == name).map(|refused| refused.why.clone()),
-            };
-            let (rules, places, keeps) = match (&why, &text) {
-                (None, Ok(text)) => File::read(&name, text, &known).map(|file| file.counts()).unwrap_or_default(),
-                _ => (0, 0, 0),
-            };
-            RulesFileRow {
-                name,
-                rules: rules as u64,
-                places: places as u64,
-                keeps: keeps as u64,
-                refused: why,
-            }
-        })
-        .collect();
-    (Arc::new(set), rows)
 }
 
 /// What the window shows of the reader's rules now.
@@ -120,8 +74,8 @@ fn shown(session: &Session) -> Result<OwnRules, String> {
 
 /// Reads the folder again and puts what it says in effect.
 fn reload(session: &Session) -> Result<OwnRules, String> {
-    let (set, files) = load(session.rules_folder());
-    session.put_rules(set, files)?;
+    let (set, files) = own::load(session.rules_folder());
+    session.put_rules(Arc::new(set), files)?;
     shown(session)
 }
 

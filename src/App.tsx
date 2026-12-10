@@ -23,6 +23,8 @@ import {
   launchRequest,
   listSnapshots,
   listVolumes,
+  openPicture,
+  PICTURE_EXTENSION,
   rescan,
   scanProgress,
   startScan,
@@ -32,6 +34,7 @@ import {
   type Acceleration,
   type ChangesSummary,
   type ComparisonSummary,
+  type LaunchRequest,
   type Row,
   type SessionState,
   type SizeBasis,
@@ -75,8 +78,13 @@ function Brand() {
   )
 }
 
-/** Where the user is: choosing, opening a folder, or looking at one. */
-type Stage = { at: 'choosing' } | { at: 'opening'; target: string } | { at: 'open'; target: string } | { at: 'failed'; target: string; message: string }
+/** Where the user is: choosing, opening a folder or a picture from a file, or
+ * looking at one. */
+type Stage =
+  | { at: 'choosing' }
+  | { at: 'opening'; target: LaunchRequest }
+  | { at: 'open'; target: LaunchRequest }
+  | { at: 'failed'; target: LaunchRequest; message: string }
 
 /** What the span control says: everything, what nothing has written to for a
  * year, what grew since an earlier picture, or what was written lately. */
@@ -199,7 +207,7 @@ export default function App() {
   }, [])
 
   const begin = useCallback(
-    async (target: string) => {
+    async (target: LaunchRequest) => {
       stopPolling()
       setStage({ at: 'opening', target })
       setSession(null)
@@ -213,7 +221,7 @@ export default function App() {
       setSelected(null)
 
       try {
-        await startScan(target)
+        await (target.kind === 'picture' ? openPicture(target.path) : startScan(target.path))
       } catch (cause) {
         setStage({ at: 'failed', target, message: String(cause) })
         return
@@ -251,18 +259,22 @@ export default function App() {
   )
 
   /* A window started by "accelerate" was given the folder to scan on its
-   * command line: it goes straight to it rather than asking a second time. */
+   * command line, and one an index was dropped on was given the file: it goes
+   * straight to it rather than asking a second time. */
   useEffect(() => {
-    void launchRequest().then((path) => {
-      if (path !== null) void begin(path)
+    void launchRequest().then((request) => {
+      if (request !== null) void begin(request)
     })
   }, [begin])
 
-  const target = stage.at === 'choosing' ? null : stage.target
+  const opened = stage.at === 'choosing' ? null : stage.target
+  /** What is on screen, or on its way there, is a picture from a file. */
+  const pictured = opened?.kind === 'picture'
+  const target = opened?.kind === 'folder' ? opened.path : null
 
   /* Asked per folder, not once: the fast scanner needs NTFS under the path as
    * well as elevation, and a USB stick on exFAT is not made faster by a
-   * prompt. */
+   * prompt. A picture has no volume to read faster. */
   useEffect(() => {
     void acceleration(target).then(setFast)
   }, [target])
@@ -276,7 +288,12 @@ export default function App() {
 
   const chooseFolder = useCallback(async () => {
     const picked = await open({ directory: true })
-    if (typeof picked === 'string') void begin(picked)
+    if (typeof picked === 'string') void begin({ kind: 'folder', path: picked })
+  }, [begin])
+
+  const choosePicture = useCallback(async () => {
+    const picked = await open({ filters: [{ name: 'midda index', extensions: [PICTURE_EXTENSION] }] })
+    if (typeof picked === 'string') void begin({ kind: 'picture', path: picked })
   }, [begin])
 
   const place = places[view]
@@ -483,7 +500,7 @@ export default function App() {
   const freshness =
     session === null || stage.at !== 'open'
       ? null
-      : describeFreshness({ ...session.freshness, reading, readAt: result?.readAt ?? null })
+      : describeFreshness({ ...session.freshness, reading, readAt: result?.readAt ?? null, picture: result?.picture ?? null })
   const journalled = session?.freshness.mode === 'journal'
   // The picture on screen is last time's, not yet brought up to date:
   // comparing it with last time would find nothing, and say so wrongly.
@@ -525,7 +542,7 @@ export default function App() {
                 {/* Offered only where it would help: NTFS under the folder,
                     and this window not already elevated. The prompt is the
                     reader's to ask for, never one sprung on them (ADR 0001). */}
-                {fast === 'needs-elevation' && stage.at !== 'opening' && (
+                {fast === 'needs-elevation' && stage.at !== 'opening' && !pictured && (
                   <Button
                     variant="soft"
                     size="sm"
@@ -553,33 +570,47 @@ export default function App() {
                     <span className="inline-flex" title="What nothing has written to in a year: the fossils, how old the rest is, and what compresses in place.">
                       <Segment value="old">Untouched</Segment>
                     </span>
-                    <span
-                      className="inline-flex"
-                      title={
-                        settling
-                          ? 'Once the picture is current: it is the one saved last time, still being brought up to date.'
-                          : 'What grew and what was freed since the last time this folder was open, or since a snapshot.'
-                      }
-                    >
-                      <Segment value="grown" disabled={settling}>
-                        Grown
-                      </Segment>
-                    </span>
-                    <span
-                      className="inline-flex gap-0.5"
-                      title={journalled ? 'What was written lately, from the NTFS change journal' : 'What was written lately comes from the NTFS change journal, which midda reads after Accelerate.'}
-                    >
-                      <Segment value="day" disabled={!journalled}>
-                        Last day
-                      </Segment>
-                      <Segment value="week" disabled={!journalled}>
-                        Last week
-                      </Segment>
-                    </span>
+                    {/* A picture is one moment, with no earlier one here to set
+                        it against and no journal behind it. */}
+                    {!pictured && (
+                      <span
+                        className="inline-flex"
+                        title={
+                          settling
+                            ? 'Once the picture is current: it is the one saved last time, still being brought up to date.'
+                            : 'What grew and what was freed since the last time this folder was open, or since a snapshot.'
+                        }
+                      >
+                        <Segment value="grown" disabled={settling}>
+                          Grown
+                        </Segment>
+                      </span>
+                    )}
+                    {!pictured && (
+                      <span
+                        className="inline-flex gap-0.5"
+                        title={journalled ? 'What was written lately, from the NTFS change journal' : 'What was written lately comes from the NTFS change journal, which midda reads after Accelerate.'}
+                      >
+                        <Segment value="day" disabled={!journalled}>
+                          Last day
+                        </Segment>
+                        <Segment value="week" disabled={!journalled}>
+                          Last week
+                        </Segment>
+                      </span>
+                    )}
                   </SegmentedControl>
                 )}
 
-                {stage.at === 'open' && <SnapshotMenu onCompared={showComparison} />}
+                {stage.at === 'open' && !pictured && <SnapshotMenu onCompared={showComparison} onPicture={() => void choosePicture()} />}
+
+                {/* Where a folder has its snapshots, a picture has the next
+                    picture: whoever was sent one is often sent two. */}
+                {(pictured || stage.at === 'failed') && stage.at !== 'opening' && (
+                  <Button variant="ghost" size="sm" onClick={() => void choosePicture()}>
+                    Open an index…
+                  </Button>
+                )}
 
                 {stage.at === 'open' && (
                   <SegmentedControl
@@ -594,7 +625,7 @@ export default function App() {
                   </SegmentedControl>
                 )}
 
-                {stage.at === 'opening' || reading ? (
+                {stage.at === 'opening' && pictured ? null : stage.at === 'opening' || reading ? (
                   <Button variant="ghost" size="sm" onClick={() => void cancelScan()}>
                     Stop
                   </Button>
@@ -631,23 +662,23 @@ export default function App() {
 
         <Screen scroll="held" pad="none">
           {stage.at === 'choosing' && volumes !== null && (
-            <Volumes volumes={volumes} onPick={(path) => void begin(path)} onBrowse={() => void chooseFolder()} />
+            <Volumes volumes={volumes} onPick={(path) => void begin({ kind: 'folder', path })} onBrowse={() => void chooseFolder()} onPicture={() => void choosePicture()} />
           )}
 
           {stage.at === 'opening' && (
             <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8">
-              <p className="max-w-xl truncate text-sm text-dim" title={stage.target}>
-                Reading {stage.target}
+              <p className="max-w-xl truncate text-sm text-dim" title={stage.target.path}>
+                {pictured ? 'Opening' : 'Reading'} {stage.target.path}
               </p>
               {/* Indeterminate on purpose: nothing knows how many entries a
                   volume holds until the walk has read them all, and a bar that
                   creeps to 90% and waits is a lie the reader learns to
                   distrust. */}
-              <Progress className="max-w-md" label="Reading the disk" />
+              <Progress className="max-w-md" label={pictured ? 'Opening the index' : 'Reading the disk'} />
               {/* The MFT reader reads the whole table before it places a single
                   entry, so for those seconds the moving number is the records
                   read — shown as that, not passed off as entries. */}
-              {counted.records > 0 && counted.entries === 0 ? (
+              {pictured ? null : counted.records > 0 && counted.entries === 0 ? (
                 <p className="tabular text-sm">
                   <span className="text-dim">Reading the MFT ·</span> <span className="font-medium">{formatCount(counted.records)}</span>{' '}
                   <span className="text-dim">records</span>
@@ -663,7 +694,7 @@ export default function App() {
 
           {stage.at === 'failed' && (
             <div className="flex flex-1 items-center justify-center p-8">
-              <Alert tone="bad" title="The scan did not finish">
+              <Alert tone="bad" title={pictured ? 'The index could not be opened' : 'The scan did not finish'}>
                 {stage.message}
               </Alert>
             </div>

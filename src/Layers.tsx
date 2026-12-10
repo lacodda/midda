@@ -52,6 +52,9 @@ interface LayersProps {
   basis: SizeBasis
   /** The folder opened, as the title names it. */
   root: string
+  /** The folder is a picture read from a file: how old it is, is all there is
+   * to say - nothing in it is here to be compressed. */
+  picture: boolean
   /** A compression running now, as the session says - followed here. */
   compressing: CompressingRow | null
   /** A fossil was chosen: the window shows it in the tree of what is untouched. */
@@ -69,7 +72,7 @@ interface LayersProps {
  * that, and whether it can be compressed in place - space back with nothing
  * deleted.
  */
-export function Layers({ arena, version, basis, root, compressing, onOpen }: LayersProps) {
+export function Layers({ arena, version, basis, root, picture, compressing, onOpen }: LayersProps) {
   const [summary, setSummary] = useState<LayersSummary | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   /** The fossil the reader asked to compress, while the question is open. */
@@ -143,11 +146,13 @@ export function Layers({ arena, version, basis, root, compressing, onOpen }: Lay
                 delta={`${formatShare(old, total)} of the folder, in ${formatCount(summary.count)} ${summary.count === 1 ? 'fossil' : 'fossils'}`}
               />
               <StatTile label="Over five years" value={formatBytes(older)} delta={older > 0 ? `${formatShare(older, total)} of the folder` : 'nothing here is that old'} />
-              <StatTile
-                label="Compression works on"
-                value={formatBytes(compresses)}
-                delta={summary.compressRefused === null ? 'of the fossils listed; how much comes back, it measures' : 'nothing here: this volume does not compress'}
-              />
+              {!picture && (
+                <StatTile
+                  label="Compression works on"
+                  value={formatBytes(compresses)}
+                  delta={summary.compressRefused === null ? 'of the fossils listed; how much comes back, it measures' : 'nothing here: this volume does not compress'}
+                />
+              )}
             </StatRow>
             <Strata strata={summary.strata} basis={basis} total={total} />
           </>
@@ -155,7 +160,7 @@ export function Layers({ arena, version, basis, root, compressing, onOpen }: Lay
 
         {summary !== null && total === 0 && <p className="text-sm text-dim">The folder is empty.</p>}
 
-        {summary !== null && summary.compressRefused !== null && (
+        {summary !== null && !picture && summary.compressRefused !== null && (
           <p className="text-xs text-dim">Nothing here can be compressed: {summary.compressRefused}.</p>
         )}
 
@@ -177,6 +182,7 @@ export function Layers({ arena, version, basis, root, compressing, onOpen }: Lay
                   fossil={fossil}
                   basis={basis}
                   root={root}
+                  picture={picture}
                   accessKept={summary.accessKept}
                   busy={running || compressing !== null}
                   onOpen={onOpen}
@@ -252,6 +258,7 @@ interface FossilProps {
   fossil: FossilRow
   basis: SizeBasis
   root: string
+  picture: boolean
   accessKept: boolean
   /** A compression is running, here or anywhere. */
   busy: boolean
@@ -261,7 +268,7 @@ interface FossilProps {
 
 /** One fossil: what it takes, where it is, when it was written and opened,
  * and whether it can be compressed. */
-function Fossil({ fossil, basis, root, accessKept, busy, onOpen, onCompress }: FossilProps) {
+function Fossil({ fossil, basis, root, picture, accessKept, busy, onOpen, onCompress }: FossilProps) {
   const written = describeLastWritten(fossil.written)
   const opened = accessKept ? describeLastOpened(fossil.opened) : null
   const why = whyNot(fossil.notCompressed)
@@ -293,7 +300,7 @@ function Fossil({ fossil, basis, root, accessKept, busy, onOpen, onCompress }: F
             .join(' · ')}
         </p>
       </div>
-      {fossil.compresses !== null ? (
+      {picture ? null : fossil.compresses !== null ? (
         <Button
           variant="soft"
           size="sm"

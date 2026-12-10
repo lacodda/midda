@@ -68,6 +68,9 @@ interface SafeToDeleteProps {
   basis: SizeBasis
   /** The folder opened, as the title names it. */
   root: string
+  /** The folder is a picture read from a file: what could go is listed, and
+   * nothing is picked, kept or cleaned - the disk is not here. */
+  picture: boolean
   /** A deletion running now, as the session says - followed in the dialog. */
   deleting: DeletingRow | null
   /** A finding was chosen: the window shows its folder in the tree. */
@@ -123,7 +126,7 @@ interface Picked {
  * was deleted, each with how it comes back. Below that, the virtual disks:
  * what is inside each, and what compacting it gives back (ADR 0015).
  */
-export function SafeToDelete({ arena, version, basis, root, deleting, onOpen }: SafeToDeleteProps) {
+export function SafeToDelete({ arena, version, basis, root, picture, deleting, onOpen }: SafeToDeleteProps) {
   const [summary, setSummary] = useState<FindingsSummary | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   /** The group listed whole, when the reader asked for one. */
@@ -280,6 +283,16 @@ export function SafeToDelete({ arena, version, basis, root, deleting, onOpen }: 
 
           {outcome !== null && <Alert tone={outcome.tone}>{outcome.text}</Alert>}
 
+          {/* Said before the list: the same page with nothing to press would
+              read as a page that is broken. */}
+          {picture && summary !== null && (
+            <p className="text-sm text-dim">
+              This is a picture read from a file: what could go is listed, and deleting it is for the computer it is of.
+              {summary.unasked > 0 &&
+                ` ${formatCount(summary.unasked)} more ${summary.unasked === 1 ? 'entry a rule names is' : 'entries a rule names are'} not listed: only ${summary.unasked === 1 ? 'its' : 'their'} own files say whether ${summary.unasked === 1 ? 'it' : 'they'} can go.`}
+            </p>
+          )}
+
           {summary !== null && summary.count > 0 && (
             <StatRow>
               <StatTile
@@ -307,6 +320,7 @@ export function SafeToDelete({ arena, version, basis, root, deleting, onOpen }: 
               group={group}
               basis={basis}
               root={root}
+              picture={picture}
               mode={modes[group.group] ?? 'each'}
               picked={picked.arena === arena ? picked.ids : new Set()}
               onMode={(mode) => setModes((held) => ({ ...held, [group.group]: mode }))}
@@ -318,11 +332,17 @@ export function SafeToDelete({ arena, version, basis, root, deleting, onOpen }: 
             />
           ))}
 
-          <OwnRules version={version} onChanged={() => setOutcome(null)} />
+          {/* This computer's rules, its log and its disks: none of them the
+              picture's. */}
+          {!picture && (
+            <>
+              <OwnRules version={version} onChanged={() => setOutcome(null)} />
 
-          {log !== null && log.count > 0 && <Deleted log={log} root={root} />}
+              {log !== null && log.count > 0 && <Deleted log={log} root={root} />}
 
-          <VirtualDisks arena={arena} version={version} root={root} onOpen={onOpen} />
+              <VirtualDisks arena={arena} version={version} root={root} onOpen={onOpen} />
+            </>
+          )}
         </div>
       </div>
 
@@ -366,6 +386,7 @@ interface FindingsProps {
   group: GroupRow
   basis: SizeBasis
   root: string
+  picture: boolean
   mode: GroupWay
   picked: ReadonlySet<number>
   onMode: (mode: GroupWay) => void
@@ -378,7 +399,7 @@ interface FindingsProps {
 
 /** One group: its findings, the most freed first, what is not listed, and
  * the switch that sends what is picked of it one way. */
-function Findings({ group, basis, root, mode, picked, onMode, onPick, onOpen, onClean, onKeep, onWhole }: FindingsProps) {
+function Findings({ group, basis, root, picture, mode, picked, onMode, onPick, onOpen, onClean, onKeep, onWhole }: FindingsProps) {
   const ids = group.rows.map((finding) => finding.id)
   const count = ids.filter((id) => picked.has(id)).length
   // The Recycle Bin's own contents go nowhere but for good.
@@ -386,12 +407,14 @@ function Findings({ group, basis, root, mode, picked, onMode, onPick, onOpen, on
   return (
     <section>
       <div className="mb-2 flex items-center gap-3">
-        <Checkbox
-          checked={count > 0 && count === ids.length}
-          indeterminate={count > 0 && count < ids.length}
-          onCheckedChange={(on) => onPick(ids, on)}
-          aria-label={`Pick every ${GROUP_WORDS[group.group].toLowerCase()} entry listed`}
-        />
+        {!picture && (
+          <Checkbox
+            checked={count > 0 && count === ids.length}
+            indeterminate={count > 0 && count < ids.length}
+            onCheckedChange={(on) => onPick(ids, on)}
+            aria-label={`Pick every ${GROUP_WORDS[group.group].toLowerCase()} entry listed`}
+          />
+        )}
         <h3 className="flex min-w-0 flex-1 items-baseline gap-2 text-sm font-semibold">
           {GROUP_WORDS[group.group]}
           <span className="font-normal text-dim">· {formatCount(group.count)}</span>
@@ -424,6 +447,7 @@ function Findings({ group, basis, root, mode, picked, onMode, onPick, onOpen, on
             finding={finding}
             basis={basis}
             root={root}
+            picture={picture}
             way={picked.has(finding.id) ? wayOf(finding, mode) : null}
             onPick={(on) => onPick([finding.id], on)}
             onOpen={onOpen}
@@ -449,6 +473,7 @@ interface FindingProps {
   finding: FindingRow
   basis: SizeBasis
   root: string
+  picture: boolean
   /** How it goes, when it is picked. */
   way: Way | null
   onPick: (on: boolean) => void
@@ -460,13 +485,13 @@ interface FindingProps {
 /** One finding: whether it is picked and how it would go, what it frees,
  * where it is, how careful to be, and why - and Keep, for one that is the
  * reader's and is never to be listed again. */
-function Finding({ finding, basis, root, way, onPick, onOpen, onClean, onKeep }: FindingProps) {
+function Finding({ finding, basis, root, picture, way, onPick, onOpen, onClean, onKeep }: FindingProps) {
   const kept = describeKept(pick(finding.holds, basis), pick(finding.frees, basis))
   const written = describeLastWritten(finding.subtreeModified)
   const relative = relativeTo(root, finding.path)
   return (
-    <li className="grid grid-cols-[1rem_5rem_minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 px-3 py-2.5">
-      <Checkbox className="mt-0.5" checked={way !== null} onCheckedChange={onPick} aria-label={`Pick ${relative}`} />
+    <li className={`grid items-start gap-x-3 gap-y-1 px-3 py-2.5 ${picture ? 'grid-cols-[5rem_minmax(0,1fr)]' : 'grid-cols-[1rem_5rem_minmax(0,1fr)_auto]'}`}>
+      {!picture && <Checkbox className="mt-0.5" checked={way !== null} onCheckedChange={onPick} aria-label={`Pick ${relative}`} />}
       <span className="tabular pt-px text-right text-sm font-medium">{formatBytes(pick(finding.frees, basis))}</span>
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-2">
@@ -501,22 +526,24 @@ function Finding({ finding, basis, root, way, onPick, onOpen, onClean, onKeep }:
             .flatMap((part, index) => (index === 0 ? [part] : [<span key={`dot${index}`}> · </span>, part]))}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        {finding.cleanup !== null && (
-          <Button variant="soft" size="sm" onClick={() => onClean(finding)} title={`${finding.cleanup.explain} midda runs ${finding.cleanup.line} rather than deleting the folder.`}>
-            Clean with {finding.cleanup.line.split(' ')[0]}
+      {!picture && (
+        <div className="flex shrink-0 items-center gap-2">
+          {finding.cleanup !== null && (
+            <Button variant="soft" size="sm" onClick={() => onClean(finding)} title={`${finding.cleanup.explain} midda runs ${finding.cleanup.line} rather than deleting the folder.`}>
+              Clean with {finding.cleanup.line.split(' ')[0]}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onKeep(finding)}
+            aria-label={`Keep ${relative}`}
+            title="Mine, and never to go: midda does not list it again, nor anything in it."
+          >
+            Keep
           </Button>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => onKeep(finding)}
-          aria-label={`Keep ${relative}`}
-          title="Mine, and never to go: midda does not list it again, nor anything in it."
-        >
-          Keep
-        </Button>
-      </div>
+        </div>
+      )}
     </li>
   )
 }

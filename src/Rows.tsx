@@ -134,6 +134,8 @@ export function Rows({
   }, [view, arena, version, basis])
   /** The switch between the folder's tree, what fills it, what can go in
    * it, and its copies. */
+  // A picture from a file has no files here to compare byte for byte.
+  const picture = result.picture !== null
   const indexShapes = (
     <SegmentedControl
       aria-label="How to show the folder"
@@ -149,7 +151,7 @@ export function Rows({
         Safe to delete
         {canGo !== null && <span className="tabular ml-1.5 text-accent">{formatBytes(pick(canGo, basis))}</span>}
       </Segment>
-      <Segment value="copies">Duplicates</Segment>
+      {!picture && <Segment value="copies">Duplicates</Segment>}
     </SegmentedControl>
   )
   // In a comparison the bars are shares of what moved in the folder, as the
@@ -288,7 +290,9 @@ export function Rows({
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-xs text-dim">
           <span className="text-sm text-text">
             {shape === 'safe'
-              ? 'What can go, and how each comes back'
+              ? picture
+                ? 'What could go on that disk, and how each comes back'
+                : 'What can go, and how each comes back'
               : shape === 'fills'
                 ? 'Who the space is for, and why it is full'
                 : 'Copies of the same bytes, each made one file'}
@@ -298,9 +302,25 @@ export function Rows({
       )}
 
       {old && shape !== 'tree' ? (
-        <Layers arena={arena} version={version} basis={basis} root={trail[0]?.path ?? showing.path} compressing={compressing} onOpen={onOpenPlace} />
+        <Layers
+          arena={arena}
+          version={version}
+          basis={basis}
+          root={trail[0]?.path ?? showing.path}
+          picture={picture}
+          compressing={compressing}
+          onOpen={onOpenPlace}
+        />
       ) : view === 'index' && shape === 'safe' ? (
-        <SafeToDelete arena={arena} version={version} basis={basis} root={trail[0]?.path ?? showing.path} deleting={deleting} onOpen={onOpenPlace} />
+        <SafeToDelete
+          arena={arena}
+          version={version}
+          basis={basis}
+          root={trail[0]?.path ?? showing.path}
+          picture={picture}
+          deleting={deleting}
+          onOpen={onOpenPlace}
+        />
       ) : view === 'index' && shape === 'copies' ? (
         <Duplicates
           arena={arena}

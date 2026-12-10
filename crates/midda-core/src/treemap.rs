@@ -10,7 +10,7 @@
 //! Squarified layout is arithmetic over a list of values and a rectangle. It is
 //! not about pixels: this module works in *fractions* of the box it is given,
 //! and the window multiplies by whatever size it happens to be. Keeping it here
-//! means the CLI and the MCP door of v0.19 draw the same picture — the same
+//! means the CLI and the MCP door can draw the same picture — the same
 //! order, the same cut-off, the same "everything else" — without a second
 //! implementation to drift.
 //!

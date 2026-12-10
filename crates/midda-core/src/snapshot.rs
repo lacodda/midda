@@ -31,7 +31,7 @@ use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use crate::fresh::store::{self, Encoded, Saved, Unusable};
+use crate::fresh::store::{self, EXTENSION, Encoded, Saved, Unusable};
 
 /// The picture of last time, in a folder's snapshot folder.
 const LAST: &str = "last.midx";
@@ -39,8 +39,6 @@ const LAST: &str = "last.midx";
 /// The start of a taken snapshot's file name; the moment follows, in
 /// milliseconds since the Unix epoch.
 const TAKEN: &str = "taken-";
-
-const EXTENSION: &str = "midx";
 
 /// Which kind of picture a snapshot is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

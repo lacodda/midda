@@ -238,7 +238,7 @@ export interface FreshnessLine {
 /** The parts of the session the line is written from. Mirrors `Freshness`
  * and the two facts beside it, without importing the bridge. */
 export interface FreshnessFacts {
-  mode: 'none' | 'journal' | 'watching' | 'still'
+  mode: 'none' | 'journal' | 'watching' | 'still' | 'picture'
   savedAt: number | null
   catchingUp: boolean
   note: string | null
@@ -246,6 +246,8 @@ export interface FreshnessFacts {
   reading: boolean
   /** When the folder was last read in full. */
   readAt: number | null
+  /** The file the picture was read from, when it was. */
+  picture: { file: string; at: number | null } | null
 }
 
 /**
@@ -293,6 +295,15 @@ export function describeFreshness(facts: FreshnessFacts, now: number = Date.now(
     case 'still': {
       const read = facts.readAt === null ? 'read once' : `scanned at ${formatMoment(facts.readAt, now)}`
       return { tone: 'neutral', label: read, detail: `Nothing is keeping this picture current.${why}` }
+    }
+    case 'picture': {
+      const at = facts.picture?.at ?? null
+      const taken = at === null ? 'a picture' : `taken ${formatAgo(at, now)}`
+      return {
+        tone: 'neutral',
+        label: `picture · ${taken}`,
+        detail: `Read from ${facts.picture?.file ?? 'a file'}${at === null ? '' : `, as of ${formatMoment(at, now)}`}. It is to look at: nothing at its paths on this computer is opened or changed.`,
+      }
     }
     case 'none':
       return null

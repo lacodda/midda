@@ -301,7 +301,7 @@ describe('formatAgo', () => {
 
 describe('describeFreshness', () => {
   const now = Date.UTC(2026, 9, 4, 12, 0, 0)
-  const facts = { mode: 'watching' as const, savedAt: null, catchingUp: false, note: null, reading: false, readAt: now - 60_000 }
+  const facts = { mode: 'watching' as const, savedAt: null, catchingUp: false, note: null, reading: false, readAt: now - 60_000, picture: null }
 
   it('names the source that keeps the picture current, and how far it reaches', () => {
     expect(describeFreshness({ ...facts, mode: 'journal' }, now)).toMatchObject({ tone: 'good', label: 'fresh · USN' })
@@ -320,6 +320,14 @@ describe('describeFreshness', () => {
     expect(line?.tone).toBe('neutral')
     expect(line?.label).toMatch(/^scanned at /)
     expect(line?.detail).toContain('The watcher stopped: the folder was deleted.')
+  })
+
+  it('says a picture from a file is one, how old, and that nothing is done through it', () => {
+    const picture = { file: 'D:\\from ada\\disk.midx', at: now - 3 * 86_400_000 }
+    const line = describeFreshness({ ...facts, mode: 'picture', picture }, now)
+    expect(line).toMatchObject({ tone: 'neutral', label: 'picture · taken 3 days ago' })
+    expect(line?.detail).toContain('D:\\from ada\\disk.midx')
+    expect(line?.detail).toContain('nothing at its paths on this computer is opened or changed')
   })
 
   it('puts catching up before everything else', () => {

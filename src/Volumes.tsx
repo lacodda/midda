@@ -9,6 +9,8 @@ interface VolumesProps {
   volumes: Volume[]
   onPick: (path: string) => void
   onBrowse: () => void
+  /** The reader has a picture of a disk in a file. */
+  onPicture: () => void
 }
 
 /** What is used on a volume, when it could be read. */
@@ -31,8 +33,7 @@ function usedOf(volume: Volume): { used: number; share: number } | null {
  * volume itself reports, which arrive instantly and are the reason the reader
  * can choose before waiting for anything.
  */
-export function Volumes({ volumes, onPick, onBrowse }: VolumesProps) {
-
+export function Volumes({ volumes, onPick, onBrowse, onPicture }: VolumesProps) {
   // Fullest first. A volume that would not report its space has no claim on the
   // top of the list, so it sorts last — the same rule the table uses for a row
   // with no date: unknown is not the same as zero.
@@ -106,9 +107,19 @@ export function Volumes({ volumes, onPick, onBrowse }: VolumesProps) {
       </ul>
 
       <div className="flex items-baseline justify-between gap-4">
-        <Button variant="ghost" size="sm" onClick={onBrowse}>
-          Or choose a folder…
-        </Button>
+        <span className="flex gap-2">
+          <Button variant="ghost" size="sm" onClick={onBrowse}>
+            Or choose a folder…
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onPicture}
+            title="A picture of a disk in a file, written with midda scan --out: another computer's, or this one's as it was."
+          >
+            Open an index…
+          </Button>
+        </span>
         {known.length > 1 && totalCapacity > 0 && (
           <span className="tabular text-xs text-dim">
             {formatBytes(totalUsed)} used across {known.length} volumes

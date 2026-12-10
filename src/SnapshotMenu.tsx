@@ -29,6 +29,9 @@ const NOW = 'now'
 interface SnapshotMenuProps {
   /** A comparison was made: the window shows it. */
   onCompared: (summary: ComparisonSummary) => void
+  /** The reader has a picture of a disk in a file, to open in place of this
+   * folder. */
+  onPicture: () => void
 }
 
 /**
@@ -43,7 +46,7 @@ interface SnapshotMenuProps {
  * snapshot is a file in the user's data folder, and the window is not the
  * only thing that can delete one.
  */
-export function SnapshotMenu({ onCompared }: SnapshotMenuProps) {
+export function SnapshotMenu({ onCompared, onPicture }: SnapshotMenuProps) {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<Snapshots | null>(null)
   const [from, setFrom] = useState<string | null>(null)
@@ -226,6 +229,22 @@ export function SnapshotMenu({ onCompared }: SnapshotMenuProps) {
               {busy === 'taking' ? 'Taking…' : 'Take a snapshot'}
             </Button>
           </div>
+
+          {/* The other kind of picture: a whole disk in a file, which may be
+              another computer's. */}
+          <p className="mt-3 border-t border-line pt-3 text-xs text-dim">
+            A picture of another disk, written with <code className="font-mono">midda scan --out</code>, opens in place of this folder.{' '}
+            <Button
+              variant="link"
+              className="text-xs"
+              onClick={() => {
+                setOpen(false)
+                onPicture()
+              }}
+            >
+              Open an index…
+            </Button>
+          </p>
         </PopoverPopup>
       </Popover>
 

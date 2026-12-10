@@ -56,7 +56,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use midda_core::checks::{self, Check, Kept, Machine, Seen};
+use midda_core::checks::Kept;
 use midda_core::compare::{Comparison, Mark, PlaceKind};
 use midda_core::compress::{self, Compressed, Verdict, Why};
 use midda_core::consumers::story::{self, Story};
@@ -64,14 +64,17 @@ use midda_core::consumers::{self, Classified, Consumer, Summary};
 use midda_core::delete::{self, Removed, Way};
 use midda_core::deletions::{Deletion, Log};
 use midda_core::duplicates::{self, Hashes, Searching, Unlinked};
+use midda_core::findings::{self, Described, Going, Settled};
 use midda_core::fresh::since::{Change, Changes};
 use midda_core::fresh::store::{self, Unusable};
 use midda_core::growth::{self, Growers};
+use midda_core::home::Home;
 use midda_core::layers::{self, Layer, Untouched};
 use midda_core::order::{self, Sort, Span};
-use midda_core::platform::Space;
+use midda_core::platform::{Space, epoch_millis, real_path};
 use midda_core::rules::cleanup::{Ran, Reach};
-use midda_core::rules::{self, Finding, Goes, Group, Risk, RuleSet, Survey};
+use midda_core::rules::own::RulesFile;
+use midda_core::rules::{self, Finding, Group, Risk, RuleSet, Survey};
 use midda_core::snapshot::{self, Kind, Snapshot};
 use midda_core::treemap::{self, Layout, Tile};
 use midda_core::vdisk::{self, Looked, Owner, docker};
@@ -125,7 +128,7 @@ struct Found {
     rules: Arc<RuleSet>,
     arena: u64,
     version: u64,
-    survey: Survey,
+    survey: Arc<Survey>,
     /// The folders the rules claim whole: what the picture colours as a
     /// tool's.
     units: HashSet<NodeId>,
@@ -152,25 +155,24 @@ struct Copied {
 }
 
 impl Session {
-    /// A session keeping what it saves under `data` - indexes in `index`,
-    /// snapshots in `snapshots` - and reading the reader's own rules from
-    /// `rules` under `config`.
+    /// A session keeping what it saves in `home`, and reading the reader's
+    /// own rules from there.
     #[must_use]
-    pub fn new(data: &Path, config: &Path) -> Self {
-        let rules_folder = config.join("rules");
-        let (rules, own) = crate::own::load(&rules_folder);
+    pub fn new(home: &Home) -> Self {
+        let rules_folder = home.rules();
+        let (rules, own) = rules::own::load(&rules_folder);
         Self {
             shared: Arc::new(RwLock::new(State {
-                rules: crate::own::Rules(rules),
+                rules: crate::own::Rules(Arc::new(rules)),
                 own,
                 ..State::default()
             })),
             keeper: Mutex::new(None),
-            store: data.join("index"),
-            snapshots: data.join("snapshots"),
+            store: home.indexes(),
+            snapshots: home.snapshots(),
             found: Arc::new(Mutex::new(None)),
             seen: Arc::new(Mutex::new(Kept::default())),
-            deletions: Arc::new(Log::at(data.join("deletions.jsonl"))),
+            deletions: Arc::new(home.deletions()),
             searches: Arc::new(Searches::default()),
             rules_folder,
         }
@@ -182,7 +184,7 @@ impl Session {
     }
 
     /// The set in effect, and how each of the reader's files read.
-    pub(crate) fn own_rules(&self) -> Result<(Arc<RuleSet>, Vec<crate::own::RulesFileRow>), String> {
+    pub(crate) fn own_rules(&self) -> Result<(Arc<RuleSet>, Vec<RulesFile>), String> {
         let state = self.shared.read().map_err(poisoned)?;
         Ok((Arc::clone(&state.rules.0), state.own.clone()))
     }
@@ -190,7 +192,7 @@ impl Session {
     /// Puts `rules` in effect. What is on screen changes with them - the
     /// findings, the colours, what fills it - so the version moves, and the
     /// window asks again.
-    pub(crate) fn put_rules(&self, rules: Arc<RuleSet>, own: Vec<crate::own::RulesFileRow>) -> Result<(), String> {
+    pub(crate) fn put_rules(&self, rules: Arc<RuleSet>, own: Vec<RulesFile>) -> Result<(), String> {
         let mut state = self.shared.write().map_err(poisoned)?;
         state.rules = crate::own::Rules(rules);
         state.own = own;
@@ -201,13 +203,15 @@ impl Session {
     /// Where the entry `id` of the folder as it is is.
     pub(crate) fn entry_path(&self, arena: u64, id: u32) -> Result<PathBuf, String> {
         let state = self.shared.read().map_err(poisoned)?;
-        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let tree = here(&state, arena)?;
         Ok(tree.path_of(checked(tree, id)?))
     }
 
     /// Where the snapshots of the open folder are kept.
     fn snapshot_folder(&self) -> Result<(PathBuf, PathBuf), String> {
-        let root = self.shared.read().map_err(poisoned)?.root.clone().ok_or_else(|| "nothing is open".to_owned())?;
+        let state = self.shared.read().map_err(poisoned)?;
+        looked_at_only(&state)?;
+        let root = state.root.clone().ok_or_else(|| "nothing is open".to_owned())?;
         Ok((snapshot::folder_for(&self.snapshots, &root), root))
     }
 
@@ -246,10 +250,22 @@ struct Keeper {
     thread: JoinHandle<()>,
 }
 
+/// An index read from a file the reader chose: a picture of a disk as it was
+/// when it was written, perhaps of another computer's. It is looked at and no
+/// more - see [`here`].
+struct Picture {
+    file: PathBuf,
+    /// When it was written: the moment the picture is of.
+    at: SystemTime,
+}
+
 #[derive(Default)]
 struct State {
     /// The folder open.
     root: Option<PathBuf>,
+    /// The file the index on screen was read from, when it is not a folder
+    /// of this computer's being kept current.
+    picture: Option<Picture>,
     /// The index on screen, when there is one.
     index: Option<Index>,
     /// A full read running now: the first, or one under an index on screen.
@@ -290,7 +306,7 @@ struct State {
     /// The rules the folder is surveyed with: the reader's own and midda's.
     rules: crate::own::Rules,
     /// The reader's own files, and how each read.
-    own: Vec<crate::own::RulesFileRow>,
+    own: Vec<RulesFile>,
 }
 
 /// A compression running: what, how far, and out of how much.
@@ -358,6 +374,8 @@ pub enum Mode {
     Watching,
     /// Nothing: the picture is as it was read.
     Still,
+    /// Nothing, and nothing could: the picture was read from a file.
+    Picture,
 }
 
 /// What the window says about how current its picture is.
@@ -586,6 +604,18 @@ pub struct ScanResult {
     /// Whether the volume keeps the time files were last opened: where it
     /// does not, no row says when anything was.
     pub access_kept: bool,
+    /// The file this was read from, when it is a picture handed over rather
+    /// than a folder of this computer's.
+    pub picture: Option<PictureRow>,
+}
+
+/// The file a picture was read from, as the window names it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureRow {
+    pub file: String,
+    /// When it was written: the moment the picture is of.
+    pub at: Option<i64>,
 }
 
 /// What was written since a moment, as the window shows it.
@@ -628,7 +658,7 @@ impl From<Snapshot> for SnapshotRow {
         Self {
             name: snapshot.name,
             kind: snapshot.kind,
-            at: millis(snapshot.at),
+            at: epoch_millis(snapshot.at),
             bytes: snapshot.bytes,
             unusable: snapshot.unusable,
         }
@@ -805,7 +835,7 @@ pub fn start_scan(path: String, session: tauri::State<'_, Session>) -> Result<()
     // What was read of another folder's files is no help here: let go once
     // a search of it, stopped by the close, has let go of it.
     *session.searches.hashes.lock().map_err(poisoned)? = Hashes::default();
-    let root = PathBuf::from(path);
+    let root = real_path(Path::new(&path));
     open_anew(&mut *session.shared.write().map_err(poisoned)?, &root);
 
     let stop = Arc::new(AtomicBool::new(false));
@@ -824,6 +854,41 @@ pub fn start_scan(path: String, session: tauri::State<'_, Session>) -> Result<()
             .map_err(|error| format!("could not start reading: {error}"))?
     };
     *session.keeper.lock().map_err(poisoned)? = Some(Keeper { stop, reread, thread });
+    Ok(())
+}
+
+/// Opens the index in the file at `path`: a picture of a folder as it was
+/// when the file was written, on this computer or another. Nothing keeps it
+/// current, and nothing is done through it to the disk that is here.
+///
+/// # Errors
+///
+/// When the file is not there, or does not read as an index of this version.
+#[tauri::command]
+pub async fn open_picture(path: String, session: tauri::State<'_, Session>) -> Result<(), String> {
+    session.close();
+    *session.searches.hashes.lock().map_err(poisoned)? = Hashes::default();
+    let shared = Arc::clone(&session.shared);
+    tauri::async_runtime::spawn_blocking(move || picture_in(&shared, Path::new(&path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Reads the index in `file` and puts it on screen. No keeper is started:
+/// one would bring it up to date with whatever is at its root here, and save
+/// it over this computer's own index of that folder.
+fn picture_in(shared: &RwLock<State>, file: &Path) -> Result<(), String> {
+    let saved = store::load_file(file).map_err(|why| why.of_a_file())?;
+    let mut state = shared.write().map_err(poisoned)?;
+    open_anew(&mut state, saved.index.tree().root_path());
+    state.picture = Some(Picture {
+        file: file.to_path_buf(),
+        at: saved.saved_at,
+    });
+    state.index = Some(saved.index);
+    state.freshness.mode = Mode::Picture;
+    state.arena += 1;
+    state.version += 1;
     Ok(())
 }
 
@@ -890,13 +955,17 @@ pub fn scan_progress(session: tauri::State<'_, Session>) -> Result<SessionState,
                 scanned_by: tree.scanned_by().to_owned(),
                 fallback: tree.fallback().map(str::to_owned),
                 elapsed_ms: state.took.map_or(0, |took| u64::try_from(took.as_millis()).unwrap_or(u64::MAX)),
-                read_at: millis(index.scanned_at()),
+                read_at: epoch_millis(index.scanned_at()),
                 access_kept: tree.access_kept(),
+                picture: state.picture.as_ref().map(|picture| PictureRow {
+                    file: picture.file.to_string_lossy().into_owned(),
+                    at: epoch_millis(picture.at),
+                }),
             }
         }),
         error: state.failure.clone(),
         freshness: state.freshness.clone(),
-        applied_at: state.applied_at.and_then(millis),
+        applied_at: state.applied_at.and_then(epoch_millis),
         version: state.version,
         arena: state.arena,
         compressing: state.compressing.as_ref().map(|compressing| CompressingRow {
@@ -953,6 +1022,33 @@ const fn arena_of(state: &State, view: View) -> u64 {
         View::Changes => state.changes_arena,
         View::Compare => state.comparison_arena,
     }
+}
+
+/// The tree of the folder as it is, for whoever goes on to read or change
+/// the files it names.
+///
+/// The one door to the disk from what is on screen. A picture from a file
+/// names paths too, and `C:\Users\ada\app\node_modules` on another computer
+/// may be somebody's only copy on this one: nothing found in a picture is
+/// opened, deleted, compressed, linked or kept here.
+fn here(state: &State, arena: u64) -> Result<&Tree, String> {
+    looked_at_only(state)?;
+    Ok(tree_of(state, View::Index, Some(arena))?.tree())
+}
+
+/// Refuses when what is open is a picture from a file.
+fn looked_at_only(state: &State) -> Result<(), String> {
+    if state.picture.is_some() {
+        return Err("this is a picture read from a file, to be looked at: nothing at its paths on this computer is touched".to_owned());
+    }
+    Ok(())
+}
+
+/// The moment the tree on screen is of: what its ages are measured to. A
+/// picture from a file is of the moment it was written - what was untouched
+/// for a year then is not older for having been looked at later.
+fn as_of(state: &State) -> SystemTime {
+    state.picture.as_ref().map_or_else(SystemTime::now, |picture| picture.at)
 }
 
 /// The tree a view is about, checked against the arena the window's ids are
@@ -1020,9 +1116,7 @@ fn untouched_for(state: &State, found: &Mutex<Option<Found>>, view: View, tree: 
         return Ok(None);
     }
     with_found(state, found, tree, |found| {
-        Some(Arc::clone(
-            found.untouched.get_or_insert_with(|| Arc::new(Untouched::of(tree, SystemTime::now()))),
-        ))
+        Some(Arc::clone(found.untouched.get_or_insert_with(|| Arc::new(Untouched::of(tree, as_of(state))))))
     })
 }
 
@@ -1137,7 +1231,11 @@ pub async fn changes_since(hours: u32, session: tauri::State<'_, Session>) -> Re
 fn written_since(shared: &RwLock<State>, hours: u32) -> Result<ChangesSummary, String> {
     use midda_core::fresh::journal::Journal;
 
-    let root = shared.read().map_err(poisoned)?.root.clone().ok_or_else(|| "nothing is open".to_owned())?;
+    let root = {
+        let state = shared.read().map_err(poisoned)?;
+        looked_at_only(&state)?;
+        state.root.clone().ok_or_else(|| "nothing is open".to_owned())?
+    };
     let mut journal = Journal::open(&root).map_err(|error| error.to_string())?;
     let records = journal.read_from(journal.oldest()).map_err(|error| error.to_string())?;
     let moment = SystemTime::now() - Duration::from_secs(u64::from(hours) * 3600);
@@ -1154,8 +1252,8 @@ fn written_since(shared: &RwLock<State>, hours: u32) -> Result<ChangesSummary, S
         created: changes.created,
         written: changes.written,
         deleted: changes.deleted,
-        since: millis(changes.since),
-        reaches_back_to: changes.reaches_back_to.and_then(millis),
+        since: epoch_millis(changes.since),
+        reaches_back_to: changes.reaches_back_to.and_then(epoch_millis),
         covers: changes.covers(),
     };
     state.changes = Some(changes);
@@ -1311,8 +1409,8 @@ fn compare_in(shared: &RwLock<State>, folder: &Path, root: &Path, from: &str, to
     let summary = ComparisonSummary {
         root: row(Shown::Compare(&compared.comparison), ROOT),
         arena: state.comparison_arena,
-        then: millis(compared.then),
-        now: millis(compared.now),
+        then: epoch_millis(compared.then),
+        now: epoch_millis(compared.now),
         to_now: to.is_none(),
         totals: compared.comparison.totals(),
     };
@@ -1461,48 +1559,9 @@ pub struct FindingRow {
     /// The entry, in the tree of the folder as it is: for a folder that is
     /// emptied, the folder.
     pub id: u32,
-    pub path: String,
-    /// Which rule found it, and what the rule calls what it found.
-    pub rule: String,
-    pub name: String,
-    pub risk: Risk,
-    /// What brings it back, when one command does.
-    pub command: Option<String>,
-    /// What it is, how it comes back and what is lost.
-    pub explain: String,
-    /// What else the reader is told of this one: what its check saw, or how
-    /// much of the folder goes.
-    pub detail: Option<String>,
-    /// Whether it is a file, a folder, or what is in a folder that goes.
-    pub goes: Goes,
-    pub folder: bool,
-    /// What the tree counts for what goes.
-    pub holds: Size,
-    /// What deleting it would give back: what it holds less the files with
-    /// a name somewhere else.
-    pub frees: Size,
-    /// How many entries go.
-    pub entries: u64,
-    /// When anything that goes was last written.
-    pub subtree_modified: Option<i64>,
-    /// The cache's own cleanup, when it has one.
-    pub cleanup: Option<CleanupRow>,
-    /// How it goes unless the reader says otherwise: for good when it comes
-    /// back as it was, into the Recycle Bin when it may not.
-    pub way: Way,
-    /// Why it cannot go to the Recycle Bin, when it cannot: it is in the bin
-    /// already, or its volume has none.
-    pub bin_refused: Option<String>,
-}
-
-/// A cache's own cleanup, as the window offers it before asking the tool.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CleanupRow {
-    /// The command with the first of the tools: `pnpm store prune`.
-    pub line: String,
-    /// What it does.
-    pub explain: String,
+    /// What it is, as every door says it.
+    #[serde(flatten)]
+    pub described: Described,
 }
 
 /// One group of findings.
@@ -1537,6 +1596,10 @@ pub struct FindingsSummary {
     pub safe: Size,
     /// What the findings to look at first free.
     pub caution: Size,
+    /// In a picture from a file, the entries a rule names that only their
+    /// files could say more of - a shortcut, an installer, a working copy:
+    /// not listed, since the files are not here to be asked.
+    pub unasked: u64,
 }
 
 /// What a cleanup did, and how much came back.
@@ -1567,10 +1630,6 @@ pub async fn findings(arena: u64, basis: SizeBasis, limit: u32, whole: Option<Gr
         .map_err(|error| error.to_string())?
 }
 
-/// A finding, with what its check saw - or what its rule tells of it - when
-/// there is anything.
-type Settled = (Finding, Option<Seen>);
-
 /// Every finding of one version of the tree, and the set of rules they are
 /// findings of: a finding names its rule by its place in the set, so the two
 /// travel together.
@@ -1585,7 +1644,7 @@ struct SettledSet {
 /// the virtual disks are; what a check saw of a file is kept between
 /// versions, and asked again only of a file that changed.
 fn current_settled(shared: &RwLock<State>, found: &Mutex<Option<Found>>, seen: &Mutex<Kept>, arena: u64) -> Result<SettledSet, String> {
-    let (version, rules, findings, waiting, told) = {
+    let (version, rules, survey, elsewhere) = {
         let state = shared.read().map_err(poisoned)?;
         let tree = tree_of(&state, View::Index, Some(arena))?.tree();
         let held = with_found(&state, found, tree, |found| match &found.settled {
@@ -1593,45 +1652,18 @@ fn current_settled(shared: &RwLock<State>, found: &Mutex<Option<Found>>, seen: &
                 rules: Arc::clone(&found.rules),
                 settled: Arc::clone(settled),
             }),
-            None => Err((
-                Arc::clone(&found.rules),
-                found.survey.findings.clone(),
-                found.survey.waiting.clone(),
-                found.survey.told.clone(),
-            )),
+            None => Err((Arc::clone(&found.rules), Arc::clone(&found.survey))),
         })?;
         match held {
             Ok(settled) => return Ok(settled),
-            Err((rules, findings, waiting, told)) => (state.version, rules, findings, waiting, told),
+            Err((rules, survey)) => (state.version, rules, survey, state.picture.is_some()),
         }
     };
-    let mut machine: Option<Machine> = None;
-    let mut kept = seen.lock().map_err(poisoned)?;
-    let checked = kept.settle(&rules, &waiting, &mut |entry| match &entry.check {
-        // The programs installed are read once, by the first installer that
-        // is asked, for every one after it.
-        Check::Installer => checks::ask(entry, machine.get_or_insert_with(Machine::read)),
-        _ => checks::ask(entry, &Machine::default()),
-    });
-    let mut said: std::collections::HashMap<NodeId, Seen> = kept.tell(&told, &mut |entry| checks::tell(&entry.path, entry.about)).into_iter().collect();
-    drop(kept);
-    // A working copy a check made a finding is one thing: what was found in
-    // it goes with it, and is not listed beside it.
-    let swallowed = rules::swallowed(&waiting, &checked);
-    let settled: Vec<Settled> = findings
-        .into_iter()
-        .filter(|finding| !swallowed.contains(&finding.id))
-        .map(|finding| {
-            let told = said.remove(&finding.id);
-            (finding, told)
-        })
-        .chain(
-            checked
-                .into_iter()
-                .filter(|(finding, _)| !swallowed.contains(&finding.id))
-                .map(|(finding, seen)| (finding, Some(seen))),
-        )
-        .collect();
+    let settled = if elsewhere {
+        findings::unchecked(&survey)
+    } else {
+        findings::settle(&rules, &survey, &mut *seen.lock().map_err(poisoned)?)
+    };
     let settled = Arc::new(settled);
     if let Some(held) = found
         .lock()
@@ -1653,7 +1685,7 @@ fn with_found<T>(state: &State, found: &Mutex<Option<Found>>, tree: &Tree, read:
         .is_some_and(|held| held.arena == state.arena && held.version == state.version && Arc::ptr_eq(&held.rules, &state.rules.0));
     if !current {
         let rules = Arc::clone(&state.rules.0);
-        let survey = rules.survey(tree);
+        let survey = Arc::new(rules.survey_at(tree, as_of(state)));
         *found = Some(Found {
             rules,
             arena: state.arena,
@@ -1754,6 +1786,11 @@ fn findings_of(
         frees: Size::zero(),
         safe: Size::zero(),
         caution: Size::zero(),
+        unasked: if state.picture.is_some() {
+            with_found(&state, found, tree, |found| found.survey.waiting.len() as u64)?
+        } else {
+            0
+        },
     };
     for group in Group::ALL {
         let mut row = GroupRow {
@@ -1766,7 +1803,8 @@ fn findings_of(
             more_frees: Size::zero(),
         };
         let listed = if whole == Some(group) { usize::MAX } else { limit };
-        for (finding, seen) in findings.iter().copied().filter(|(finding, _)| finding.group == group) {
+        for settled in findings.iter().copied().filter(|(finding, _)| finding.group == group) {
+            let finding = &settled.0;
             row.count += 1;
             row.holds.add(finding.holds);
             row.frees.add(finding.frees);
@@ -1775,7 +1813,7 @@ fn findings_of(
                 Risk::Caution => summary.caution.add(finding.frees),
             }
             if row.rows.len() < listed {
-                row.rows.push(finding_row(tree, rules, finding, seen.as_ref()));
+                row.rows.push(finding_row(&state, tree, rules, settled));
             } else {
                 row.more += 1;
                 row.more_frees.add(finding.frees);
@@ -1888,7 +1926,11 @@ fn fills_of(
 ) -> Result<Fills, String> {
     // Asked before the tree is held: a network volume can be slow to say how
     // full it is, and the keeper should not wait on it.
-    let root = shared.read().map_err(poisoned)?.root.clone();
+    let root = {
+        let state = shared.read().map_err(poisoned)?;
+        // How full this computer's C: is says nothing of another's.
+        state.root.clone().filter(|_| state.picture.is_none())
+    };
     let space = root.as_deref().filter(|root| story::is_volume(root)).and_then(midda_core::platform::space_of);
     let disks = current_disks(shared, found, arena)?;
 
@@ -1957,6 +1999,10 @@ fn fills_of(
 fn current_disks(shared: &RwLock<State>, found: &Mutex<Option<Found>>, arena: u64) -> Result<Arc<Vec<Looked>>, String> {
     let (version, disks) = {
         let state = shared.read().map_err(poisoned)?;
+        if state.picture.is_some() {
+            // The disks are in files that are not here to be read inside.
+            return Ok(Arc::new(Vec::new()));
+        }
         let tree = tree_of(&state, View::Index, Some(arena))?.tree();
         let held = with_found(&state, found, tree, |found| match &found.disks {
             Some(looked) => Ok(Arc::clone(looked)),
@@ -2118,32 +2164,17 @@ pub async fn docker_usage() -> Result<DockerRow, String> {
     .map_err(|error| error.to_string())?
 }
 
-fn finding_row(tree: &Tree, rules: &RuleSet, finding: &Finding, seen: Option<&Seen>) -> FindingRow {
-    let rule = rules.rule_of(finding);
-    let restore = rules.restore_of(finding);
-    let path = tree.path_of(finding.id);
-    let bin_refused = delete::bin_refused(&path);
+fn finding_row(state: &State, tree: &Tree, rules: &RuleSet, settled: &Settled) -> FindingRow {
+    let id = settled.0.id;
+    // The bin is this computer's: not asked about a path of another's.
+    let bin_refused = if state.picture.is_some() {
+        None
+    } else {
+        delete::bin_refused(&tree.path_of(id))
+    };
     FindingRow {
-        id: finding.id,
-        way: Way::of_entry(restore.risk, bin_refused.is_none()),
-        bin_refused,
-        path: path.to_string_lossy().into_owned(),
-        rule: rule.id.clone(),
-        name: rule.name.clone(),
-        risk: restore.risk,
-        command: rules.command_of(finding, seen),
-        explain: restore.explain.clone(),
-        detail: rules.detail(finding, seen),
-        goes: finding.goes,
-        folder: tree.node(finding.id).is_directory(),
-        holds: finding.holds,
-        frees: finding.frees,
-        entries: finding.entries,
-        subtree_modified: finding.newest.and_then(millis),
-        cleanup: rule.cleanup.as_ref().map(|cleanup| CleanupRow {
-            line: cleanup.line(),
-            explain: cleanup.explain.clone(),
-        }),
+        id,
+        described: findings::describe(tree, rules, settled, bin_refused),
     }
 }
 
@@ -2151,7 +2182,7 @@ fn finding_row(tree: &Tree, rules: &RuleSet, finding: &Finding, seen: Option<&Se
 /// tree on screen.
 fn cleanup_of(session: &Session, arena: u64, id: u32) -> Result<(PathBuf, rules::Cleanup), String> {
     let state = session.shared.read().map_err(poisoned)?;
-    let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+    let tree = here(&state, arena)?;
     let id = checked(tree, id)?;
     let (rules, findings) = current_findings(&state, &session.found, tree)?;
     let finding = findings
@@ -2308,23 +2339,21 @@ pub struct CompressedRow {
 pub async fn layers(arena: u64, basis: SizeBasis, limit: u32, session: tauri::State<'_, Session>) -> Result<LayersSummary, String> {
     let shared = Arc::clone(&session.shared);
     let found = Arc::clone(&session.found);
-    tauri::async_runtime::spawn_blocking(move || layers_of(&shared, &found, arena, basis, limit as usize, SystemTime::now()))
+    tauri::async_runtime::spawn_blocking(move || layers_of(&shared, &found, arena, basis, limit as usize))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn layers_of(
-    shared: &RwLock<State>,
-    found: &Mutex<Option<Found>>,
-    arena: u64,
-    basis: SizeBasis,
-    limit: usize,
-    now: SystemTime,
-) -> Result<LayersSummary, String> {
+fn layers_of(shared: &RwLock<State>, found: &Mutex<Option<Found>>, arena: u64, basis: SizeBasis, limit: usize) -> Result<LayersSummary, String> {
     let state = shared.read().map_err(poisoned)?;
+    let now = as_of(&state);
     let tree = tree_of(&state, View::Index, Some(arena))?.tree();
     let fossils = layers::fossils(tree, ROOT, now, basis, limit);
-    let refused = compress::refused_on(tree.root_path());
+    let refused = if state.picture.is_some() {
+        Some("this is a picture read from a file, not the disk itself".to_owned())
+    } else {
+        compress::refused_on(tree.root_path())
+    };
     let (classified, findings, rules) = with_found(&state, found, tree, |found| {
         (classified_in(found, tree), found.survey.findings.clone(), Arc::clone(&found.rules))
     })?;
@@ -2343,8 +2372,8 @@ fn layers_of(
                 is_directory: tree.node(fossil.id).is_directory(),
                 size: fossil.size,
                 entries: fossil.entries,
-                written: fossil.written.and_then(millis),
-                opened: fossil.opened.and_then(millis),
+                written: fossil.written.and_then(epoch_millis),
+                opened: fossil.opened.and_then(epoch_millis),
                 compresses,
                 not_compressed,
                 finding: findings
@@ -2410,7 +2439,7 @@ fn compress_in(shared: &RwLock<State>, found: &Mutex<Option<Found>>, arena: u64,
         if state.linking.is_some() {
             return Err("copies are being linked; compress once it is done".to_owned());
         }
-        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let tree = here(&state, arena)?;
         let id = checked(tree, id)?;
         let classified = with_found(&state, found, tree, |found| classified_in(found, tree))?;
         let refused = compress::refused_on(tree.root_path());
@@ -2493,20 +2522,6 @@ pub struct DeletedRow {
     pub unlogged: Option<String>,
 }
 
-/// One finding picked, worked out before anything goes.
-struct Going {
-    finding: Finding,
-    path: PathBuf,
-    way: Way,
-    /// What goes, and what each reads as.
-    entries: Vec<(PathBuf, u64)>,
-    name: String,
-    rule: String,
-    risk: Risk,
-    command: Option<String>,
-    explain: String,
-}
-
 /// Deletes the findings picked, each its way, the most freed first: what is
 /// picked for good, for good ([`delete::remove`]); what is picked for the
 /// Recycle Bin, into it, and never for good instead ([`delete::recycle`]).
@@ -2571,7 +2586,7 @@ fn delete_in(
         if state.linking.is_some() {
             return Err("copies are being linked; delete once it is done".to_owned());
         }
-        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let tree = here(&state, arena)?;
         // The findings the window picked from are those of the tree as it is
         // now, or the ids mean other entries.
         let current = found.lock().map_err(poisoned)?.as_ref().is_some_and(|held| {
@@ -2609,33 +2624,11 @@ fn plan_of(tree: &Tree, rules: &RuleSet, settled: &[Settled], picks: &[Pick], no
         if plan.iter().any(|going| going.finding.id == id) {
             continue;
         }
-        let path = tree.path_of(id);
-        let (finding, seen) = settled
+        let picked = settled
             .iter()
             .find(|(finding, _)| finding.id == id)
-            .ok_or_else(|| format!("no rule names {} now", path.display()))?;
-        if pick.way == Way::RecycleBin
-            && let Some(why) = delete::bin_refused(&path)
-        {
-            return Err(format!("{} cannot go to the Recycle Bin: {why}", path.display()));
-        }
-        let rule = rules.rule_of(finding);
-        let restore = rules.restore_of(finding);
-        plan.push(Going {
-            finding: *finding,
-            entries: rules
-                .going(tree, finding, now)
-                .into_iter()
-                .map(|entry| (tree.path_of(entry), tree.node(entry).size.logical))
-                .collect(),
-            path,
-            way: pick.way,
-            name: rule.name.clone(),
-            rule: rule.id.clone(),
-            risk: restore.risk,
-            command: rules.command_of(finding, seen.as_ref()),
-            explain: restore.explain.clone(),
-        });
+            .ok_or_else(|| format!("no rule names {} now", tree.path_of(id).display()))?;
+        plan.push(Going::of(tree, rules, picked, pick.way, now)?);
     }
     plan.sort_by_key(|going| std::cmp::Reverse(going.finding.frees.allocated));
     Ok(plan)
@@ -2659,7 +2652,7 @@ fn take_all(shared: &RwLock<State>, log: &Log, plan: &[Going], progress: &Progre
             deleting.path.clone_from(&going.path);
         }
         let before = size_at(shared, &going.path)?;
-        let removed = delete::take(&going.entries, going.way, progress);
+        let removed = going.take(progress);
         // Read again at once, as a cleanup is: the reader is waiting to see
         // what went, and the log says what went as measured. An entry that
         // went whole is gone from the tree; a folder emptied is read anew.
@@ -2681,36 +2674,14 @@ fn take_all(shared: &RwLock<State>, log: &Log, plan: &[Going], progress: &Progre
             }
         }
         let after = size_at(shared, &going.path)?;
-        let gone = Size {
-            logical: before.logical.saturating_sub(after.logical),
-            allocated: before.allocated.saturating_sub(after.allocated),
-        };
+        let gone = findings::gone(before, after);
         match going.way {
             Way::ForGood => row.freed.add(gone),
             Way::RecycleBin => row.binned.add(gone),
         }
         if removed.any() {
-            let written = log.write(&Deletion {
-                // When this one went: a long deletion spans minutes.
-                at: millis(SystemTime::now()).unwrap_or_default(),
-                path: going.path.to_string_lossy().into_owned(),
-                name: going.name.clone(),
-                rule: going.rule.clone(),
-                risk: going.risk,
-                way: going.way,
-                goes: going.finding.goes,
-                held: before.allocated,
-                gone: gone.allocated,
-                left: removed.left.iter().map(|kept| kept.entries).sum(),
-                command: going.command.clone(),
-                // The command runs beside what it makes again.
-                run_in: going
-                    .command
-                    .as_ref()
-                    .and_then(|_| going.path.parent())
-                    .map(|folder| folder.to_string_lossy().into_owned()),
-                explain: going.explain.clone(),
-            });
+            // When this one went: a long deletion spans minutes.
+            let written = log.write(&going.written(&removed, before, after, SystemTime::now()));
             if let Err(error) = written
                 && row.unlogged.is_none()
             {
@@ -2911,7 +2882,7 @@ fn copies_of(
                     id: file.id,
                     path: file.path.to_string_lossy().into_owned(),
                     size: file.size,
-                    modified: file.modified.and_then(millis),
+                    modified: file.modified.and_then(epoch_millis),
                     names: file.links,
                 })
                 .collect();
@@ -2936,7 +2907,7 @@ fn copies_of(
 fn current_copies(shared: &RwLock<State>, found: &Mutex<Option<Found>>, searches: &Searches, asked: u64, arena: u64) -> Result<(u64, Arc<Copied>), String> {
     let (version, rules, sets, refused) = {
         let state = shared.read().map_err(poisoned)?;
-        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let tree = here(&state, arena)?;
         let held = with_found(&state, found, tree, |found| match &found.copies {
             Some(copied) => Ok(Arc::clone(copied)),
             None => Err((Arc::clone(&found.rules), classified_in(found, tree))),
@@ -3078,7 +3049,7 @@ fn link_in(shared: &RwLock<State>, arena: u64, picks: &[LinkPick]) -> Result<Lin
         if state.deleting.is_some() || state.compressing.is_some() {
             return Err("a deletion or a compression is running; link once it is done".to_owned());
         }
-        let tree = tree_of(&state, View::Index, Some(arena))?.tree();
+        let tree = here(&state, arena)?;
         if let Some(refusal) = duplicates::refused_on(tree.root_path()) {
             return Err(refusal);
         }
@@ -3213,12 +3184,12 @@ fn row(shown: Shown<'_>, id: NodeId) -> Row {
         logical: node.size.logical,
         is_directory: node.is_directory(),
         entries: node.entries,
-        subtree_modified: node.subtree_modified.and_then(millis),
+        subtree_modified: node.subtree_modified.and_then(epoch_millis),
         path: tree.path_of(id).to_string_lossy().into_owned(),
         traits: node.traits.bits(),
         links: node.links,
         untouched: None,
-        accessed: node.accessed.and_then(millis),
+        accessed: node.accessed.and_then(epoch_millis),
         change: match shown {
             Shown::Changes(changes) => changes.mark(id),
             Shown::Index(_) | Shown::Compare(_) => None,
@@ -3231,18 +3202,6 @@ fn row(shown: Shown<'_>, id: NodeId) -> Row {
             }),
             Shown::Index(_) | Shown::Changes(_) => None,
         },
-    }
-}
-
-/// A time as JavaScript wants it: milliseconds since the Unix epoch.
-///
-/// A time before 1970 is possible on a filesystem and JavaScript handles a
-/// negative one fine, so it is not discarded — only a value too large for an
-/// `i64` of milliseconds is, and that is a clock, not a file.
-fn millis(time: SystemTime) -> Option<i64> {
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(since) => i64::try_from(since.as_millis()).ok(),
-        Err(before) => i64::try_from(before.duration().as_millis()).ok().map(|millis| -millis),
     }
 }
 
@@ -3404,7 +3363,7 @@ fn keep(shared: &RwLock<State>, root: &Path, places: &Places, stop: &AtomicBool,
     let mut due = match store::load(store, root) {
         Ok(saved) => {
             let journal = saved.index.journal();
-            let saved_millis = millis(saved.saved_at);
+            let saved_millis = epoch_millis(saved.saved_at);
             // Kept as the picture of last time before anything brings it up
             // to date: what "what grew since last time" is measured from.
             let last_note = snapshot::keep_last(&places.snapshots, &store::file_for(store, root))
@@ -3763,10 +3722,10 @@ mod tests {
         let build = &summary.groups[1];
         assert_eq!(build.rows.len(), 2, "two listed");
         assert_eq!((build.more, build.more_frees.logical), (2, 50_000 + 4_000), "and what the rest come to");
-        assert_eq!(build.rows[0].command.as_deref(), Some("cargo build"));
+        assert_eq!(build.rows[0].described.command.as_deref(), Some("cargo build"));
         let dependencies = &summary.groups[0];
-        assert!(dependencies.rows[0].path.ends_with("node_modules") && dependencies.rows[0].risk == Risk::Safe);
-        assert_eq!(dependencies.rows[1].risk, Risk::Caution);
+        assert!(dependencies.rows[0].described.path.ends_with("node_modules") && dependencies.rows[0].described.risk == Risk::Safe);
+        assert_eq!(dependencies.rows[1].described.risk, Risk::Caution);
 
         let whole = findings_of(&shared, &found, &nothing_seen(), 0, SizeBasis::Logical, 2, Some(Group::Build)).expect("findings");
         assert_eq!(
@@ -3810,7 +3769,11 @@ mod tests {
 
         let summary = findings_of(&shared, &found, &seen, 0, SizeBasis::Logical, 10, None).expect("findings");
         let modules = &summary.groups[0].rows[0];
-        assert_eq!(modules.way, Way::ForGood, "what comes back as it was goes for good unless said otherwise");
+        assert_eq!(
+            modules.described.way,
+            Way::ForGood,
+            "what comes back as it was goes for good unless said otherwise"
+        );
 
         let (app, one) = (id("app/node_modules"), id("one/target"));
         let package = id("app/package.json");
@@ -3889,7 +3852,7 @@ mod tests {
         let seen = nothing_seen();
         let summary = findings_of(&shared, &found, &seen, 0, SizeBasis::Logical, 10, None).expect("findings");
         let target = &summary.groups[0].rows[0];
-        assert!(target.bin_refused.is_some(), "the window is told it cannot go there");
+        assert!(target.described.bin_refused.is_some(), "the window is told it cannot go there");
         let log = Log::at(root.join("deletions.jsonl"));
         let refused = delete_in(
             &shared,
@@ -4179,7 +4142,7 @@ mod tests {
 
         let shared = opened(index_of(root));
         let summary = compare_in(&shared, &folder, root, &late.name, Some(&early.name)).expect("compare");
-        assert_eq!((summary.then, summary.now), (millis(monday), millis(tuesday)));
+        assert_eq!((summary.then, summary.now), (epoch_millis(monday), epoch_millis(tuesday)));
         assert!(!summary.to_now);
         assert_eq!(summary.totals.new, 1, "b.bin came between the two");
         assert_eq!(summary.totals.gone, 0);
@@ -4296,16 +4259,17 @@ mod tests {
             "the node_modules in it is part of it, not a line of its own"
         );
         let row = &summary.groups[0].rows[0];
-        assert_eq!((row.rule.as_str(), row.risk), ("git-working-copy", Risk::Safe));
-        assert_eq!(row.command.as_deref(), Some("git clone https://example.com/team/app.git app"));
+        assert_eq!((row.described.rule.as_str(), row.described.risk), ("git-working-copy", Risk::Safe));
+        assert_eq!(row.described.command.as_deref(), Some("git clone https://example.com/team/app.git app"));
         assert!(
-            row.detail
+            row.described
+                .detail
                 .as_deref()
                 .is_some_and(|detail| detail.starts_with("All of it is on origin at https://example.com/team/app.git")),
             "{:?}",
-            row.detail
+            row.described.detail
         );
-        assert!(row.frees.logical >= 30_000, "the copy frees what is in it, its node_modules included");
+        assert!(row.described.frees.logical >= 30_000, "the copy frees what is in it, its node_modules included");
 
         // Something only here makes it one to look at first, and says what.
         std::fs::write(copy.join("notes.md"), "mine").expect("write");
@@ -4313,8 +4277,8 @@ mod tests {
         let shared = opened(index_of(dir.path()));
         let summary = findings_of(&shared, &nothing_found(), &nothing_seen(), 0, SizeBasis::Logical, 10, None).expect("findings");
         let row = &summary.groups[0].rows[0];
-        assert_eq!((row.risk, row.command.as_deref()), (Risk::Caution, None));
-        assert_eq!(row.detail.as_deref(), Some("Not tracked: notes.md."));
+        assert_eq!((row.described.risk, row.described.command.as_deref()), (Risk::Caution, None));
+        assert_eq!(row.described.detail.as_deref(), Some("Not tracked: notes.md."));
     }
 
     #[test]
@@ -4331,7 +4295,7 @@ mod tests {
         let shared = opened(index_of(root));
         let found = nothing_found();
 
-        let summary = layers_of(&shared, &found, 0, SizeBasis::Logical, 10, SystemTime::now()).expect("the layers");
+        let summary = layers_of(&shared, &found, 0, SizeBasis::Logical, 10).expect("the layers");
         let paths: Vec<String> = summary
             .fossils
             .iter()
@@ -4402,7 +4366,7 @@ mod tests {
 
         // Still a fossil - its age did not move - and now there is nothing
         // in it left to compress.
-        let summary = layers_of(&shared, &nothing_found(), 0, SizeBasis::Allocated, 10, SystemTime::now()).expect("the layers");
+        let summary = layers_of(&shared, &nothing_found(), 0, SizeBasis::Allocated, 10).expect("the layers");
         assert_eq!(summary.fossils.len(), 1);
         assert_eq!(summary.fossils[0].not_compressed, Some(Why::Compressed));
         // Read again whole, the folder is a new entry of the tree: the window
@@ -4422,7 +4386,7 @@ mod tests {
         assert!(refused.is_empty());
         let mut state = State {
             rules: crate::own::Rules(Arc::new(rules)),
-            own: vec![crate::own::RulesFileRow {
+            own: vec![RulesFile {
                 name: "mine.toml".to_owned(),
                 rules: 0,
                 places: 0,
@@ -4521,10 +4485,98 @@ mod tests {
         // own once the first stopped, and hold what was read while the next
         // folder opens.
         let dir = tempfile::tempdir().expect("a folder");
-        let session = Session::new(dir.path(), dir.path());
+        let session = Session::new(&Home::at(dir.path().into(), dir.path().into()));
         let asked = session.searches.stops.load(Ordering::SeqCst);
         session.close();
         assert_ne!(session.searches.stops.load(Ordering::SeqCst), asked);
+    }
+
+    #[test]
+    fn a_picture_from_a_file_is_looked_at_and_nothing_at_its_paths_is_touched() {
+        // The picture names this very folder, as another computer's C: names
+        // this one's: everything it lists is here to be deleted by mistake.
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("disk");
+        write(&root.join("app/package.json"), 10);
+        write(&root.join("app/pnpm-lock.yaml"), 10);
+        write(&root.join("app/node_modules/a/index.js"), 30_000);
+        write(&root.join("tool/store/CACHEDIR.TAG"), 43);
+        let file = dir.path().join("disk.midx");
+        store::encode(&index_of(&root), SystemTime::now()).write_to(&file).expect("written");
+
+        let shared = RwLock::new(State::default());
+        assert_eq!(
+            picture_in(&shared, &dir.path().join("nowhere.midx")).expect_err("no file"),
+            "there is no such file"
+        );
+        write(&dir.path().join("notes.midx"), 400);
+        let refused = picture_in(&shared, &dir.path().join("notes.midx")).expect_err("not an index");
+        assert!(refused.contains("does not read as an index"), "{refused}");
+        picture_in(&shared, &file).expect("opened");
+
+        let found = nothing_found();
+        let seen = nothing_seen();
+        let arena = shared.read().expect("read").arena;
+        let summary = findings_of(&shared, &found, &seen, arena, SizeBasis::Logical, 10, None).expect("findings");
+        assert_eq!(summary.count, 1, "what the tree alone says can go is said");
+        assert_eq!(summary.unasked, 1, "and the cache, whose own file would have to say it is one, is counted");
+        let modules = summary.groups[0].rows[0].id;
+
+        let log = Log::at(dir.path().join("deletions.jsonl"));
+        let pick = Pick {
+            id: modules,
+            way: Way::ForGood,
+        };
+        let refusal = |outcome: Result<(), String>| assert!(outcome.expect_err("refused").starts_with("this is a picture"));
+        refusal(delete_in(&shared, &found, &seen, &log, arena, &[pick], SystemTime::now()).map(drop));
+        refusal(compress_in(&shared, &found, arena, modules).map(drop));
+        refusal(
+            link_in(
+                &shared,
+                arena,
+                &[LinkPick {
+                    kept: modules,
+                    copies: vec![modules],
+                }],
+            )
+            .map(drop),
+        );
+        refusal(current_copies(&shared, &found, &Searches::default(), 0, arena).map(drop));
+        assert!(root.join("app/node_modules/a/index.js").exists());
+        assert!(!log.path().exists());
+
+        assert!(disks_of(&shared, &found, arena).expect("no disks are read").disks.is_empty());
+        let fills = fills_of(&shared, &found, arena, SizeBasis::Allocated, 5, None).expect("what fills it");
+        assert!(fills.space.is_none() && !fills.shares.is_empty());
+        let layers = layers_of(&shared, &found, arena, SizeBasis::Allocated, 5).expect("the layers");
+        assert!(layers.compress_refused.is_some());
+    }
+
+    #[test]
+    fn the_ages_in_a_picture_are_as_of_when_it_was_written() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("disk");
+        write(&root.join("report.txt"), 5_000);
+        // Written to three hundred days before the picture, which was taken
+        // a hundred days ago: not a year old then, and not a year old in it.
+        written_ago(&root.join("report.txt"), 5_000, 400);
+        let file = dir.path().join("disk.midx");
+        let then = SystemTime::now() - Duration::from_secs(100 * 24 * 60 * 60);
+        store::encode(&index_of(&root), then).write_to(&file).expect("written");
+        let shared = RwLock::new(State::default());
+        picture_in(&shared, &file).expect("opened");
+        let arena = shared.read().expect("read").arena;
+        let layers = layers_of(&shared, &nothing_found(), arena, SizeBasis::Logical, 5).expect("the layers");
+        assert_eq!(layers.count, 0, "nothing in it was untouched for a year");
+    }
+
+    #[test]
+    fn the_window_and_the_core_know_midda_by_one_name() {
+        // The folders the core names are the ones the window's own data is
+        // in, and the command line writes to the log the window reads.
+        let config = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tauri.conf.json")).expect("the configuration");
+        let config: serde_json::Value = serde_json::from_str(&config).expect("JSON");
+        assert_eq!(config["identifier"], midda_core::home::IDENTIFIER);
     }
 
     fn set_version(shared: &RwLock<State>, version: u64) {

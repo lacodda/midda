@@ -10,7 +10,10 @@
 
 use std::path::Path;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+
+use super::pattern::Known;
+use super::{File, RuleSet};
 
 /// The file the window writes what the reader keeps into.
 pub const KEPT: &str = "kept.toml";
@@ -43,6 +46,54 @@ pub fn read_folder(folder: &Path) -> Vec<(String, Result<String, String>)> {
         .collect();
     files.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()).then_with(|| a.0.cmp(&b.0)));
     files
+}
+
+/// One of the reader's files, and how it read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RulesFile {
+    pub name: String,
+    pub rules: u64,
+    pub places: u64,
+    pub keeps: u64,
+    /// Why it was not taken into the set, when it was not.
+    pub refused: Option<String>,
+}
+
+/// Reads the files in `folder` into a set with midda's: the set, and each
+/// file with how it read. A file that does not read costs only itself - and
+/// what it would have kept is then kept by nobody, which is for a door that
+/// deletes to mind.
+#[must_use]
+pub fn load(folder: &Path) -> (RuleSet, Vec<RulesFile>) {
+    let known = Known::of_this_account();
+    let read = read_folder(folder);
+    let texts: Vec<(String, String)> = read
+        .iter()
+        .filter_map(|(name, text)| text.as_ref().ok().map(|text| (name.clone(), text.clone())))
+        .collect();
+    let (set, refused) = RuleSet::with_own(&texts, &known);
+    let files = read
+        .into_iter()
+        .map(|(name, text)| {
+            let why = match &text {
+                Err(why) => Some(why.clone()),
+                Ok(_) => refused.iter().find(|refused| refused.name == name).map(|refused| refused.why.clone()),
+            };
+            let (rules, places, keeps) = match (&why, &text) {
+                (None, Ok(text)) => File::read(&name, text, &known).map(|file| file.counts()).unwrap_or_default(),
+                _ => (0, 0, 0),
+            };
+            RulesFile {
+                name,
+                rules: rules as u64,
+                places: places as u64,
+                keeps: keeps as u64,
+                refused: why,
+            }
+        })
+        .collect();
+    (set, files)
 }
 
 /// One keep as the window writes it.
@@ -111,7 +162,6 @@ fn quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rules::RuleSet;
 
     #[test]
     fn what_the_window_writes_is_read_back_as_it_was_and_by_the_set() {

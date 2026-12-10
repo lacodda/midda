@@ -6,7 +6,7 @@
 //! it on every click of a column header. The core sorts and hands back the
 //! window that is actually being drawn.
 //!
-//! The consequence worth stating: the CLI and the MCP door of v0.19 get exactly
+//! The consequence worth stating: the CLI and the MCP door get exactly
 //! this order, because there is only one implementation of it.
 
 use serde::{Deserialize, Serialize};
