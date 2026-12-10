@@ -31,11 +31,13 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 **Copies, made one file.** Your files of a megabyte or more that hold the same bytes - a photo library copied "to be safe", an archive downloaded twice - found by length, then by content. A copy is not deleted: checked byte for byte, it becomes a second name of the file kept, its path still opens the same contents, and the space it took comes back.
 
+**From a terminal, too.** `midda scan D: --json` for a script, `midda clean C:\Projects --rules node_modules --dry-run` for a build server or the task scheduler: the same rules, the same log, and nothing deleted where nobody was asked. `midda scan --out disk.midx` writes a whole disk into one file, and the window opens it on another computer - a colleague's laptop, a server - to look at and no more. See [the command line](https://github.com/lacodda/midda/blob/main/docs/cli.md).
+
 **Deleting, written down.** Pick what can go - an entry, or a whole group - and confirm one list that names both ways: what comes back as it was is deleted for good, since the Recycle Bin would only move it; what may not goes to the bin, and is never deleted instead when the bin will not take it. Deleting a careful one for good is asked about twice. Every deletion is measured and logged with how it comes back: `pnpm install`, and the folder to run it in.
 
 ## Install
 
-Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`. Nothing is installed: the folder is the program, and what it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`.
+Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`; `midda.exe` beside it is the command line. Nothing is installed: the folder is the program, and what it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`.
 
 ## Privileges
 
