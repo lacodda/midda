@@ -26,6 +26,10 @@ costs only itself. An `id` names one rule or place across every file, yours
 and midda's: to change what a shipped rule says, write your own with another
 id - it is tried first.
 
+[The command line](cli.md) reads the same folder: `midda clean --rules` names a
+rule by its `id`, yours or midda's. It deletes nothing while one of your files
+does not read, since that file may be the one that keeps something.
+
 `kept.toml` is the window's own: **Keep** on a finding writes a keep there,
 and **Stop keeping** takes it out. Edit it as any other file; once it holds
 anything but keeps, the window leaves it to you.

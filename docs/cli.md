@@ -1,0 +1,162 @@
+# The command line
+
+`midda.exe` is the same midda without a window: the same scan, the same rules,
+the same log of what was deleted. It is for a script, a build server, the task
+scheduler - and for a computer whose disk you want to look at from another one.
+
+It is in the release archive beside `midda-desktop.exe`. Nothing is installed;
+put the folder in `PATH` to type `midda` anywhere.
+
+```console
+> midda scan D:
+> midda scan D: --json
+> midda clean C:\Projects --rules node_modules --dry-run
+```
+
+Every command prints for a person, and with `--json` one JSON document for a
+program. The answer goes to standard output; what is said beside it - a counter,
+a warning - to standard error, so a pipe carries the answer alone.
+
+| Exit status | |
+| --- | --- |
+| 0 | Done as asked. Nothing to clean is done, too. |
+| 1 | Done in part: an entry stayed, it was stopped, or the log could not be written. |
+| 2 | Not done: the folder cannot be read, a rule is not known, nobody was there to ask. |
+
+Administrator rights are never needed. With them - in a terminal started as an
+administrator - an NTFS volume is read from its Master File Table, in seconds
+rather than minutes, and gives the same figures.
+
+## `midda scan`
+
+What occupies a folder: how much, what it is for, and its largest entries.
+
+```console
+midda scan [PATH] [--json] [--out FILE.midx] [--top N] [--depth N]
+```
+
+`PATH` is a folder, a drive - `D:` is the whole drive, whatever folder you were
+last in on it - or an index written with `--out`. Without it, the folder you are
+in.
+
+| Option | |
+| --- | --- |
+| `--top N` | How many entries of each folder to list, the largest first. 20 unless said. What is past them is one line, so a level always adds up. |
+| `--depth N` | How many levels down to list. 1 unless said. |
+| `--json` | One JSON document, below. |
+| `--out FILE.midx` | Also write the whole picture to a file. See [A disk in a file](#a-disk-in-a-file). |
+
+The document:
+
+| Key | |
+| --- | --- |
+| `at`, `readAt` | The moment the picture is of, and when the folder was last read in full. Times are milliseconds since the Unix epoch. |
+| `scannedBy`, `tookMs`, `fallback` | `mft` or `walk`, how long it took, and why the slower one was used when the faster failed. |
+| `space` | `total` and `free` of the volume, when `PATH` is a whole one. |
+| `story` | Why it is as full as it is, in a paragraph. |
+| `consumers` | Who the bytes are for - `windows`, `development`, `media` and the rest - each with `size` and what of it can go, `frees`. |
+| `root` | The folder: `name`, `path`, `kind`, `size`, `entries`, `modified`, `accessed`, `traits`, `names`, its largest `children`, and the rest of them added up in `more`. |
+| `skipped` | What could not be read, each with `path` and `reason`. It is in no total. |
+| `clusterBytes`, `sharedNames`, `sharedBytes` | The cluster size, and what hard links would have counted twice. |
+
+Every `size` is two numbers: `allocated`, what the volume gives back when it
+goes, and `logical`, what it reads as. An entry deeper than `--depth` has no
+`children` key; an empty folder has an empty one.
+
+The document is plain ASCII, with everything else as `\uXXXX`: PowerShell and
+`cmd` read a program's output in the console's code page, and a name in any
+other alphabet would not arrive as itself.
+
+```powershell
+# The three largest folders in Projects, in gigabytes
+$scan = midda scan C:\Projects --top 3 --json | ConvertFrom-Json
+$scan.root.children | Select-Object name, @{ n = 'GB'; e = { [math]::Round($_.size.allocated / 1GB, 1) } }
+```
+
+## `midda clean`
+
+Deletes what [the rules](rules.md) find - midda's own and yours - the way the
+window does. It lists what would go, and asks.
+
+```console
+midda clean [PATH] [--rules RULE,RULE] [--older-than DAYS] [--dry-run | --yes] [--for-good] [--json]
+```
+
+| Option | |
+| --- | --- |
+| `--rules RULE,RULE` | Only what these rules find, by id (`node-modules`) or by name (`node_modules`). Without it, everything that comes back as it was. What may not come back goes only when its rule is named. |
+| `--older-than DAYS` | Only what nothing has written to for this many days. |
+| `--dry-run` | Say what would go, and delete nothing. |
+| `--yes` | Delete without asking. |
+| `--for-good` | Delete for good what may not come back, too, instead of moving it to the Recycle Bin. |
+| `--json` | One JSON document, below. Needs `--dry-run` or `--yes`. |
+
+How each entry goes is the window's rule. What comes back as it was - a
+`node_modules` with its lockfile beside it, a `target` - is deleted for good,
+since the Recycle Bin would only move it. What may not come back goes to the bin,
+and is never deleted instead when the bin will not take it: it stays, and is
+listed with why. `--for-good` is how you say otherwise.
+
+Some things it will not do:
+
+- **Delete because nobody was there to say no.** In a script, with nobody at a
+  terminal, it deletes only with `--yes`.
+- **Pass over something you keep.** What you kept in the window is kept here. If
+  one of your rules files does not read, nothing is deleted until it does: it may
+  be the one that keeps something.
+- **Delete from a picture.** `PATH` is a folder on this computer, never an index.
+
+Every deletion is measured by reading the folder again, and written in the log
+the window shows, with the command that brings it back and the folder to run it
+in. Ctrl+C stops after the file in hand and says what was done; a second one does
+not wait.
+
+The document:
+
+| Key | |
+| --- | --- |
+| `root`, `dryRun` | The folder, and whether only looking was asked for. |
+| `entries` | What goes or went: `path`, `rule`, `name`, `group`, `risk` (`safe` or `caution`), `way` (`for-good` or `recycle-bin`), `holds`, `frees`, `command` and `explain` for how it comes back - and `done`, with what was `removed` and what it held `before` and `after`. `done` is `null` for what was not tried. |
+| `heldBack` | What was asked for and does not go, with `why`. |
+| `frees`, `bins` | What deleting the entries gives back at once, and once the bin is emptied. |
+| `freed`, `binned` | What was measured to have gone. |
+| `stopped`, `unlogged` | Whether it was stopped, and why the log could not be written. |
+
+### On a schedule
+
+Each Monday, the dependencies and builds of projects nobody has touched for a
+month:
+
+```powershell
+schtasks /Create /SC WEEKLY /D MON /ST 09:00 /TN "midda" /TR "C:\Tools\midda\midda.exe clean C:\Projects --rules node-modules,cargo-target --older-than 30 --yes"
+```
+
+Run it once with `--dry-run` first, and read the list.
+
+## A disk in a file
+
+`--out` writes the whole picture - every entry, not only the ones listed - into
+one file:
+
+```console
+> midda scan D: --out server.midx
+```
+
+Open it on another computer: in midda's window with **Open an index…**, by
+dropping the file on `midda-desktop.exe`, or with `midda scan server.midx`. The
+window shows what it shows of a disk - the tree and the picture, what fills it,
+what is untouched, what could go - as of the moment the file was written.
+
+It is for looking. Nothing is deleted, compressed, linked or kept through a
+picture, and nothing at its paths is opened: `C:\Users\ada` in it is another
+computer's, and the one here is somebody else's. What only the files could say -
+whether a shortcut leads anywhere, whether a working copy is on its remote - is
+counted, not guessed.
+
+The file holds **the name, size and dates of everything under the folder**, and
+the contents of nothing. Names say a lot: read it as you would a directory
+listing before you send it. It takes some 45 bytes an entry, and zips well, which
+an issue tracker that takes only known kinds of files will want anyway.
+
+It is written in the format midda saves its own index in, which may change
+before 1.0: a file from another version may be refused, and says so.

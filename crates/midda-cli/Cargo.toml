@@ -1,0 +1,31 @@
+[package]
+name = "midda-cli"
+description = "midda on the command line: what occupies a disk, and what of it can go."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# The window is `midda-desktop`; what a person types is `midda`.
+[[bin]]
+name = "midda"
+path = "src/main.rs"
+
+[dependencies]
+midda-core.workspace = true
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+# Ctrl+C stops a deletion between two files rather than in the middle of the
+# log (interrupt): one call, and no reason for a crate of its own.
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

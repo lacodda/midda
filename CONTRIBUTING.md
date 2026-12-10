@@ -3,12 +3,17 @@
 ## Building
 
 midda is a Cargo workspace and a Vite frontend. The engine is `midda-core`; the
-window is `src-tauri`, a thin door onto it.
+window (`src-tauri`) and the command line (`crates/midda-cli`) are two thin doors
+onto it. What both do belongs in the engine.
 
 ```
 pnpm install
 pnpm tauri dev
+cargo run -p midda-cli -- scan .
 ```
+
+An option of the command line is written down in [`docs/cli.md`](docs/cli.md) in
+the same change: a test reads the page and fails on one that is not there.
 
 The gate, which has to be green before anything is committed:
 
