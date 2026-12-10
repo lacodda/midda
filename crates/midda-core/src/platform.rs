@@ -279,6 +279,62 @@ pub fn long_path(path: &Path) -> std::path::PathBuf {
     imp::long_path(path).unwrap_or_else(|| path.to_path_buf())
 }
 
+/// `path` whole: from the top of its volume, with no `.` or `..` left in it
+/// and nothing after its last name.
+///
+/// What a scan is given is written by whoever asked: `..`, `target\`, `D:`.
+/// What the tree says of itself has to mean one folder wherever it is read:
+/// the paths it hands out are opened verbatim, which takes `..` for a
+/// name, and a rule of the reader's that keeps a folder names it whole. A
+/// drive on its own is the drive, not the folder a shell was last in on it:
+/// nobody who asks what fills `D:` means that one.
+///
+/// On a platform whose links make `..` a question for the volume, `..`
+/// stays. `path` itself when there is no folder to start a relative one from.
+#[must_use]
+pub fn full_path(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+
+    let mut components = path.components();
+    if matches!((components.next(), components.next()), (Some(Component::Prefix(_)), None)) {
+        let mut root = path.to_path_buf().into_os_string();
+        root.push(std::path::MAIN_SEPARATOR_STR);
+        return root.into();
+    }
+    let whole = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    // Built from its components again: a separator after the last name is not
+    // one of them.
+    whole.components().collect()
+}
+
+/// The folder `path` leads to, under its own name: a junction, a link, a
+/// `subst` drive and a DOS short name followed to what they stand for.
+///
+/// For a door to ask before it scans. A rule of the reader's that keeps
+/// `D:\Projects\app\target` keeps it however the way there was spelled, and
+/// the place a folder is in is told by the path it really has. A folder on a
+/// share stays as it was given, since its own name there is `\\server\…` and
+/// the reader knows it by the letter; one that is not there stays too, to be
+/// refused by the scan in the words it was asked for.
+#[must_use]
+pub fn real_path(path: &Path) -> std::path::PathBuf {
+    let whole = full_path(path);
+    std::fs::canonicalize(&whole).ok().and_then(|real| imp::plain(&real)).unwrap_or(whole)
+}
+
+/// A time as JSON carries it: milliseconds since the Unix epoch.
+///
+/// A time before 1970 is possible on a filesystem and every reader of the
+/// number handles a negative one, so it is not discarded - only a value too
+/// large for an `i64` of milliseconds is, and that is a clock, not a file.
+#[must_use]
+pub fn epoch_millis(time: SystemTime) -> Option<i64> {
+    match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_millis()).ok(),
+        Err(before) => i64::try_from(before.duration().as_millis()).ok().map(|millis| -millis),
+    }
+}
+
 /// Whether there is an entry at a path, as the volume answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Presence {
@@ -873,6 +929,23 @@ mod imp {
         super::Presence::Here(String::from_utf16_lossy(&found.cFileName[..end]))
     }
 
+    /// A verbatim path on a drive - `\\?\C:\…`, as the volume spells one out
+    /// - as everyone writes it. `None` for any other.
+    pub(super) fn plain(verbatim: &Path) -> Option<std::path::PathBuf> {
+        use std::path::{Component, Prefix};
+
+        let mut components = verbatim.components();
+        let Component::Prefix(prefix) = components.next()? else {
+            return None;
+        };
+        let Prefix::VerbatimDisk(letter) = prefix.kind() else {
+            return None;
+        };
+        let mut plain = std::path::PathBuf::from(format!("{}:\\", char::from(letter)));
+        plain.extend(components.filter(|component| matches!(component, Component::Normal(_))));
+        Some(plain)
+    }
+
     /// `path` as a verbatim wide string: `\\?\C:\…`, `\\?\UNC\server\…`.
     ///
     /// `None` for a relative path or one with `.` or `..` in it, which a
@@ -1098,6 +1171,11 @@ mod imp {
     }
 
     // No short names: a path is spelled one way.
+    // A path the volume spelled out is already written as everyone writes it.
+    pub(super) fn plain(real: &Path) -> Option<std::path::PathBuf> {
+        Some(real.to_path_buf())
+    }
+
     pub(super) const fn long_path(_path: &Path) -> Option<std::path::PathBuf> {
         None
     }
@@ -1151,6 +1229,65 @@ mod tests {
         file.write_all(&vec![b'x'; bytes]).expect("write");
         file.sync_all().expect("sync");
         path
+    }
+
+    #[test]
+    fn a_path_is_made_whole_before_anything_is_read_under_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let root: std::path::PathBuf = dir.path().components().collect();
+        assert_eq!(full_path(&root), root, "a whole path is left as it is");
+        assert_eq!(full_path(&root.join("inner").join("")), root.join("inner"), "nothing after the last name");
+        assert_eq!(full_path(Path::new(".")), std::env::current_dir().expect("a current directory"));
+        assert!(full_path(Path::new("target")).is_absolute());
+        #[cfg(windows)]
+        assert_eq!(full_path(&root.join("inner").join("..").join("other")), root.join("other"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_on_its_own_is_the_drive() {
+        // `D:` is where a shell last was on D:, to Windows; to whoever asks
+        // what fills it, or cleans it, it is D:.
+        assert_eq!(full_path(Path::new("C:")), Path::new("C:\\"));
+        assert_eq!(full_path(Path::new("C:\\")), Path::new("C:\\"));
+        assert_eq!(real_path(Path::new("C:")), Path::new("C:\\"));
+    }
+
+    #[test]
+    fn a_folder_reached_by_a_link_is_the_folder() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let there = dir.path().join("there");
+        std::fs::create_dir(&there).expect("create");
+        let link = dir.path().join("link");
+        #[cfg(windows)]
+        {
+            // A junction: the one link to a folder any account may make.
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .args([&link, &there])
+                .output()
+                .expect("cmd runs");
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        }
+        #[cfg(not(windows))]
+        std::os::unix::fs::symlink(&there, &link).expect("link");
+
+        assert_eq!(real_path(&link), real_path(&there));
+        assert!(real_path(&link).ends_with("there"));
+        assert!(!real_path(&link).to_string_lossy().starts_with(r"\\?\"), "written as everyone writes it");
+        let nowhere = dir.path().join("nowhere");
+        assert_eq!(
+            real_path(&nowhere),
+            full_path(&nowhere),
+            "what is not there is refused later, as it was asked for"
+        );
+    }
+
+    #[test]
+    fn a_time_before_the_epoch_is_a_time() {
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!(epoch_millis(epoch + Duration::from_millis(1500)), Some(1500));
+        assert_eq!(epoch_millis(epoch - Duration::from_millis(1500)), Some(-1500));
     }
 
     #[cfg(windows)]

@@ -198,6 +198,9 @@ use std::path::Path;
 /// tree carries the reason ([`Tree::fallback`]). A slower scan is an answer; a
 /// scan that failed because a faster way to the same answer did is not.
 ///
+/// `root` is made whole first ([`platform::full_path`]): the tree's own root
+/// path is never relative, whatever was given.
+///
 /// # Errors
 ///
 /// When `root` cannot be read, is not a directory, or the scan was cancelled.
@@ -208,6 +211,7 @@ pub fn scan(root: &Path, progress: &Progress) -> Result<Tree> {
 /// [`scan`], with the fast scanner given rather than chosen — the seam the
 /// fallback is tested through.
 fn scan_with(fast: &impl Scanner, root: &Path, progress: &Progress) -> Result<Tree> {
+    let root = &*platform::full_path(root);
     let mut fallback = None;
     if fast.available(root) {
         match fast.scan(root, progress) {
@@ -241,6 +245,26 @@ mod tests {
         let progress = Progress::new();
         let tree = scan(dir.path(), &progress).expect("the scan succeeds");
         assert_eq!(tree.root().size.logical, 128);
+    }
+
+    #[test]
+    fn a_root_given_with_dots_in_it_is_kept_up_to_date() {
+        // The paths a tree hands out are asked about verbatim, where `..` is
+        // a name: a root that kept it was read, and then never changed again.
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir(dir.path().join("x")).expect("create");
+        std::fs::write(dir.path().join("x/one.bin"), vec![b'x'; 128]).expect("write");
+        let given = dir.path().join("x").join("..").join("x");
+
+        let mut index = Index::new(scan(&given, &Progress::new()).expect("scan"), std::time::SystemTime::now());
+        let changed = index.tree().root_path().join("one.bin");
+        std::fs::write(&changed, vec![b'x'; 4096]).expect("write");
+        std::fs::write(index.tree().root_path().join("two.bin"), vec![b'x'; 100]).expect("write");
+        let observed = index.observe([changed, index.tree().root_path().join("two.bin")]);
+        index.apply(observed);
+        assert_eq!(index.tree().root().size.logical, 4196, "what changed under it is seen");
+        #[cfg(windows)]
+        assert!(!index.tree().root_path().to_string_lossy().contains(".."));
     }
 
     /// A fast scanner that is always available and always fails the same way.
