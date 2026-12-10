@@ -1,6 +1,6 @@
 [package]
 name = "midda-cli"
-description = "midda on the command line: what occupies a disk, and what of it can go."
+description = "A disk space analyzer for Windows that tells you not just what is large, but what is safe to delete"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
