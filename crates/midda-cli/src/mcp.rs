@@ -238,10 +238,7 @@ impl Disk {
 
     /// The indexes the window saved: whose each is, and of when.
     fn saved(&self) -> Vec<store::Header> {
-        let Some(files) = self.home.as_ref().and_then(|home| std::fs::read_dir(home.indexes()).ok()) else {
-            return Vec::new();
-        };
-        files.filter_map(Result::ok).filter_map(|file| store::header(&file.path()).ok()).collect()
+        self.home.as_ref().map(|home| store::list(&home.indexes())).unwrap_or_default()
     }
 
     /// The picture that answers for `path`: the freshest of those held and

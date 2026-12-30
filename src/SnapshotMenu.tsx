@@ -256,7 +256,7 @@ export function SnapshotMenu({ root, onCompared, onPicture }: SnapshotMenuProps)
           {/* The other kind of picture: one in a file of the reader's own,
               which may be another computer's. Out first, then in. */}
           <p className="mt-3 border-t border-line pt-3 text-xs text-dim">
-            This folder can go into a file: all of it, for midda on another computer, or its largest entries as a table or a text.{' '}
+            Keep this picture in a file: whole, for midda on another computer, or its largest entries as a table or a text.{' '}
             <Button
               variant="link"
               className="text-xs"

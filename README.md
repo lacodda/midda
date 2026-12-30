@@ -15,7 +15,7 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 **Speed.** Reading the NTFS Master File Table directly scans a full volume in seconds instead of minutes — one sequential read instead of a syscall per directory.
 
-**Freshness without rescanning.** The index is kept current as the disk changes and saved between runs; with elevation, the USN change journal brings it up to date with everything that changed while midda was closed. Open the app and the picture is already current. Neither WizTree nor TreeSize does this.
+**Freshness without rescanning.** The index is kept current as the disk changes and saved between runs; with elevation, the USN change journal brings it up to date with everything that changed while midda was closed. Open the app and the picture is already current. Neither WizTree nor TreeSize does this. The folder opened last is on the first screen, and the window comes back where it stood.
 
 **Growth, not only size.** Every time a folder is opened, midda keeps the picture it had last time. What grew since then is one press away: the few folders eating the disk, each counted once, the pace in gigabytes a day and how long the free space lasts at it - and a treemap sized by how much changed, red where it grew, green where it was freed. Take a snapshot before a cleanup, and afterwards one page says how much came back and from where.
 
@@ -41,7 +41,7 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 ## Install
 
-Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`; `midda.exe` beside it is the command line. Nothing is installed: the folder is the program. What it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`, and your rules in `%APPDATA%\com.lacodda.midda`. Before deleting the folder for good, take the entry off Explorer's menu if you put it there.
+Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`; `midda.exe` beside it is the command line. Nothing is installed: the folder is the program. What it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`; your rules and the place of the window are in `%APPDATA%\com.lacodda.midda`. Before deleting the folder for good, take the entry off Explorer's menu if you put it there.
 
 ## Privileges
 

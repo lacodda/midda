@@ -10,10 +10,12 @@ mod elevate;
 mod explorer;
 mod own;
 mod session;
+mod settings;
 mod volumes;
 
 use midda_core::home::Home;
 use tauri::Manager as _;
+use tauri_plugin_window_state::StateFlags;
 
 /// Build and run the desktop application.
 pub fn run() {
@@ -37,15 +39,25 @@ pub fn run() {
 
     let app = tauri::Builder::default()
         .manage(session::Session::new(&home))
+        .manage(settings::Memory::new(&home))
         .setup(|app| {
             show_if_the_page_never_does(app.handle());
             std::thread::spawn(explorer::mend);
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
+        // Where the window was and how large. Not whether it was shown: the
+        // window opens hidden and is shown by the page once it has painted.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
+                .build(),
+        )
         .manage(elevate::Pending::new(launch.open))
         .invoke_handler(tauri::generate_handler![
             volumes::list_volumes,
+            settings::remembered,
+            settings::remember,
             explorer::folder_menu,
             explorer::set_folder_menu,
             session::start_scan,

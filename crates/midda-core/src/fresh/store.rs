@@ -281,6 +281,16 @@ pub fn header(path: &Path) -> Result<Header, Unusable> {
     })
 }
 
+/// What each index saved in `directory` is a picture of. One another version
+/// wrote, or a damaged one, is not among them.
+#[must_use]
+pub fn list(directory: &Path) -> Vec<Header> {
+    let Ok(files) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    files.filter_map(Result::ok).filter_map(|file| header(&file.path()).ok()).collect()
+}
+
 /// Whether two paths name the same folder, as the volume compares them.
 #[must_use]
 pub fn same_folder(a: &Path, b: &Path) -> bool {

@@ -25,6 +25,8 @@ import {
   listVolumes,
   openPicture,
   PICTURE_EXTENSION,
+  remember,
+  remembered,
   rescan,
   scanProgress,
   startScan,
@@ -34,6 +36,7 @@ import {
   type Acceleration,
   type ChangesSummary,
   type ComparisonSummary,
+  type LastFolder,
   type LaunchRequest,
   type Row,
   type SessionState,
@@ -93,6 +96,14 @@ type Span = 'all' | 'old' | 'grown' | 'day' | 'week'
 /** The order each view opens in. A comparison's is its own question. */
 const SORTS: Record<View, Sort> = { index: DEFAULT_SORT, changes: DEFAULT_SORT, compare: GROWTH_SORT, old: DEFAULT_SORT }
 
+/** The same orders with those on a size put on the one shown. Ordering by the
+ * other would be two answers to one question, and the reader cannot see which
+ * they are looking at. An order on name, date or item count is left alone. */
+function on(basis: SizeBasis, sorts: Record<View, Sort>): Record<View, Sort> {
+  const moved = (sort: Sort): Sort => (sort.key === 'allocated' || sort.key === 'logical' ? { key: basis, direction: sort.direction } : sort)
+  return { index: moved(sorts.index), changes: moved(sorts.changes), compare: moved(sorts.compare), old: moved(sorts.old) }
+}
+
 /** How each view opens: the folder as its tree, each view of growth as the
  * list of who is eating the disk, which is the question both are asked, and
  * what is untouched as its fossils. */
@@ -115,6 +126,8 @@ export default function App() {
   /** Why "accelerate" did not happen, when it did not. */
   const [notice, setNotice] = useState<string | null>(null)
   const [basis, setBasis] = useState<SizeBasis>('allocated')
+  /** The folder the window had open last time. */
+  const [last, setLast] = useState<LastFolder | null>(null)
   /** The order of each view, kept apart: a comparison sorted by growth and
    * the folder sorted by size are two questions, not one order. */
   const [sorts, setSorts] = useState<Record<View, Sort>>(SORTS)
@@ -155,12 +168,26 @@ export default function App() {
   const versionRef = useRef(version)
   const selectedRef = useRef(selected)
   const viewRef = useRef(view)
+  const basisRef = useRef(basis)
   useEffect(() => {
     placesRef.current = places
     versionRef.current = version
     selectedRef.current = selected
     viewRef.current = view
-  }, [places, version, selected, view])
+    basisRef.current = basis
+  }, [places, version, selected, view, basis])
+
+  /* As the reader left it. What cannot be read back is midda as it comes, and
+   * nothing to say: the choice is one press away. */
+  useEffect(() => {
+    remembered()
+      .then(({ settings, last }) => {
+        setBasis(settings.basis)
+        setSorts((sorts) => on(settings.basis, sorts))
+        setLast(last)
+      })
+      .catch(() => undefined)
+  }, [])
 
   const polling = useRef<number | null>(null)
 
@@ -212,7 +239,7 @@ export default function App() {
       setStage({ at: 'opening', target })
       setSession(null)
       setNotice(null)
-      setSorts(SORTS)
+      setSorts(on(basisRef.current, SORTS))
       setView('index')
       setChanges(null)
       setComparison(null)
@@ -316,14 +343,11 @@ export default function App() {
     [view],
   )
 
-  /* The switch moves the sort with it when the sort is on the other size.
-   * Showing "on disk" while ordering by what files read as is two answers to
-   * one question, and the reader cannot see which they are looking at. A sort
-   * on name, date or item count is left alone: it is not about size at all. */
+  /* The switch moves the order with it, and is kept for the next window. */
   const changeBasis = useCallback((next: SizeBasis) => {
     setBasis(next)
-    const moved = (sort: Sort): Sort => (sort.key === 'allocated' || sort.key === 'logical' ? { key: next, direction: sort.direction } : sort)
-    setSorts((sorts) => ({ index: moved(sorts.index), changes: moved(sorts.changes), compare: moved(sorts.compare), old: moved(sorts.old) }))
+    setSorts((sorts) => on(next, sorts))
+    remember({ basis: next }).catch(() => undefined)
   }, [])
 
   /** Puts a comparison on screen, at its root, as the list of who is
@@ -662,7 +686,7 @@ export default function App() {
 
         <Screen scroll="held" pad="none">
           {stage.at === 'choosing' && volumes !== null && (
-            <Volumes volumes={volumes} onPick={(path) => void begin({ kind: 'folder', path })} onBrowse={() => void chooseFolder()} onPicture={() => void choosePicture()} />
+            <Volumes volumes={volumes} last={last} onPick={(path) => void begin({ kind: 'folder', path })} onBrowse={() => void chooseFolder()} onPicture={() => void choosePicture()} />
           )}
 
           {stage.at === 'opening' && (

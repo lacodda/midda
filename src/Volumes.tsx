@@ -3,13 +3,15 @@ import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { RowButton } from '@/components/ui/list-row'
-import { folderMenu, setFolderMenu, type Volume } from '@/core'
-import { formatBytes, formatShare } from '@/format'
+import { folderMenu, setFolderMenu, type LastFolder, type Volume } from '@/core'
+import { formatAgo, formatBytes, formatShare } from '@/format'
 
 interface VolumesProps {
   /** Every volume, once they have answered. While they have not, the window
    * is still on its splash, so this screen never draws a wait of its own. */
   volumes: Volume[]
+  /** The folder open last time, when it was not one of the drives. */
+  last: LastFolder | null
   onPick: (path: string) => void
   onBrowse: () => void
   /** The reader has a picture of a disk in a file. */
@@ -78,7 +80,7 @@ function usedOf(volume: Volume): { used: number; share: number } | null {
  * volume itself reports, which arrive instantly and are the reason the reader
  * can choose before waiting for anything.
  */
-export function Volumes({ volumes, onPick, onBrowse, onPicture }: VolumesProps) {
+export function Volumes({ volumes, last, onPick, onBrowse, onPicture }: VolumesProps) {
   // Fullest first. A volume that would not report its space has no claim on the
   // top of the list, so it sorts last — the same rule the table uses for a row
   // with no date: unknown is not the same as zero.
@@ -149,6 +151,20 @@ export function Volumes({ volumes, onPick, onBrowse, onPicture }: VolumesProps) 
             </li>
           )
         })}
+        {/* A drive opened last time is above already; a folder has nowhere
+            else to be found but the system's picker, one level at a time. */}
+        {last !== null && (
+          <li>
+            <RowButton
+              onClick={() => onPick(last.path)}
+              className="gap-4 rounded-lg border border-line px-4 py-3 hover:border-line-2"
+              description={last.at === null ? 'open last time' : `open last time, ${formatAgo(last.at)}`}
+              title={last.path}
+            >
+              {last.path}
+            </RowButton>
+          </li>
+        )}
       </ul>
 
       <div className="flex items-baseline justify-between gap-4">

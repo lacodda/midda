@@ -595,6 +595,32 @@ export function saveAsFile(file: string): Promise<number> {
   return invoke<number>('save_as_file', { file })
 }
 
+/** What the window opens as it was left. Mirrors `Remembered` in the window's
+ * core. */
+export interface Remembered {
+  settings: Settings
+  /** The folder open last, unless it was a drive or is gone. */
+  last: LastFolder | null
+}
+
+export interface Settings {
+  basis: SizeBasis
+}
+
+export interface LastFolder {
+  path: string
+  /** When its picture was saved. */
+  at: number | null
+}
+
+export function remembered(): Promise<Remembered> {
+  return invoke<Remembered>('remembered')
+}
+
+export function remember(settings: Settings): Promise<void> {
+  return invoke<void>('remember', { settings })
+}
+
 /** Whether "Analyze in midda" is on the menu Explorer opens over a folder. */
 export function folderMenu(): Promise<boolean> {
   return invoke<boolean>('folder_menu')

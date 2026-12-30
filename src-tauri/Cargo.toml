@@ -29,6 +29,8 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
+# The window opens where it was left, and as large.
+tauri-plugin-window-state = "2"
 
 [target.'cfg(windows)'.dependencies]
 # "Analyze in midda" on Explorer's menu is three keys under this account's
