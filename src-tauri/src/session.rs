@@ -2802,7 +2802,7 @@ pub struct CopyRow {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopiesRow {
-    /// What tells this set from the others: the start of its hash.
+    /// What tells this set from the others: its hash.
     pub key: String,
     /// The file kept unless the reader says otherwise.
     pub kept: CopyRow,
@@ -2889,60 +2889,43 @@ fn copies_of(
     limit: usize,
 ) -> Result<CopiesSummary, String> {
     let (version, copied) = current_copies(shared, found, searches, asked, arena)?;
-    let refused = copied.refused.is_some();
-    let frees = |copies: &duplicates::Copies| if refused { Size::zero() } else { copies.frees() };
-    let mut sets: Vec<&duplicates::Copies> = copied.found.copies.iter().collect();
-    sets.sort_by(|a, b| {
-        basis
-            .of(frees(b))
-            .cmp(&basis.of(frees(a)))
-            .then_with(|| basis.of(b.holds()).cmp(&basis.of(a.holds())))
-            .then_with(|| a.files[0].path.cmp(&b.files[0].path))
-    });
-    let mut summary = CopiesSummary {
+    let listing = copied.found.listing(basis, copied.refused.is_none(), limit);
+    Ok(CopiesSummary {
         arena,
         version,
-        sets: Vec::new(),
-        count: sets.len() as u64,
-        copies: 0,
-        holds: Size::zero(),
-        frees: Size::zero(),
-        more: 0,
-        more_frees: Size::zero(),
+        sets: listing.sets.iter().map(|&(copies, frees)| copies_row(copies, frees)).collect(),
+        count: listing.count,
+        copies: listing.copies,
+        holds: listing.holds,
+        frees: listing.frees,
+        more: listing.more,
+        more_frees: listing.more_frees,
         unread: copied.found.unread.len() as u64,
         first_unread: copied.found.unread.first().map(|unread| format!("{}: {}", unread.path.display(), unread.why)),
         refused: copied.refused.clone(),
         smallest: duplicates::SMALLEST,
-    };
-    for set in sets {
-        summary.copies += set.files.len() as u64 - 1;
-        summary.holds.add(set.holds());
-        summary.frees.add(frees(set));
-        if summary.sets.len() < limit {
-            let files: Vec<CopyRow> = set
-                .files
-                .iter()
-                .map(|file| CopyRow {
-                    id: file.id,
-                    path: file.path.to_string_lossy().into_owned(),
-                    size: file.size,
-                    modified: file.modified.and_then(epoch_millis),
-                    names: file.links,
-                })
-                .collect();
-            summary.sets.push(CopiesRow {
-                key: set.digest[..8].iter().map(|byte| format!("{byte:02x}")).collect(),
-                kept: files[0].clone(),
-                files,
-                holds: set.holds(),
-                frees: frees(set),
-            });
-        } else {
-            summary.more += 1;
-            summary.more_frees.add(frees(set));
-        }
+    })
+}
+
+fn copies_row(copies: &duplicates::Copies, frees: Size) -> CopiesRow {
+    let files: Vec<CopyRow> = copies
+        .files
+        .iter()
+        .map(|file| CopyRow {
+            id: file.id,
+            path: file.path.to_string_lossy().into_owned(),
+            size: file.size,
+            modified: file.modified.and_then(epoch_millis),
+            names: file.links,
+        })
+        .collect();
+    CopiesRow {
+        key: copies.key(),
+        kept: files[0].clone(),
+        files,
+        holds: copies.holds(),
+        frees,
     }
-    Ok(summary)
 }
 
 /// The copies in the tree on screen and the version they are of - found
@@ -3718,6 +3701,23 @@ mod tests {
     }
 
     fn opened(index: Index) -> RwLock<State> {
+        RwLock::new(State {
+            root: Some(index.tree().root_path().to_path_buf()),
+            index: Some(index),
+            ..State::default()
+        })
+    }
+
+    /// A fresh session's place for findings.
+    fn nothing_found() -> Mutex<Option<Found>> {
+        Mutex::new(None)
+    }
+
+    /// And for what its checks saw.
+    fn nothing_seen() -> Mutex<Kept> {
+        Mutex::new(Kept::default())
+    }
+
     #[test]
     fn the_folder_is_written_as_the_name_of_the_file_says() {
         let dir = tempfile::tempdir().expect("a folder");
@@ -3760,23 +3760,6 @@ mod tests {
         let file = dir.path().join("disk.midx");
         assert!(save_in(&shared, &file).is_err());
         assert!(!file.exists());
-    }
-
-        RwLock::new(State {
-            root: Some(index.tree().root_path().to_path_buf()),
-            index: Some(index),
-            ..State::default()
-        })
-    }
-
-    /// A fresh session's place for findings.
-    fn nothing_found() -> Mutex<Option<Found>> {
-        Mutex::new(None)
-    }
-
-    /// And for what its checks saw.
-    fn nothing_seen() -> Mutex<Kept> {
-        Mutex::new(Kept::default())
     }
 
     #[test]

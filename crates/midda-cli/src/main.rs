@@ -3,7 +3,7 @@
 //! What the window shows, for a script, a build server and the task
 //! scheduler. `midda scan` says what occupies a folder and writes the picture
 //! to a file the window opens; `midda clean` deletes what the rules find, the
-//! way the window does. See `docs/cli.md` and
+//! way the window does; `midda copies` lists files that hold the same bytes. See `docs/cli.md` and
 //! `docs/adr/0022-a-command-line-and-an-index-that-travels.md`.
 //!
 //! Every command prints for a person by default and for a program with
@@ -15,6 +15,7 @@
 //! could not be done at all.
 
 mod clean;
+mod copies;
 mod interrupt;
 mod output;
 mod progress;
@@ -46,6 +47,9 @@ enum Command {
     /// Delete what the rules find: what a tool makes again for good, what may
     /// not come back into the Recycle Bin. Asks first.
     Clean(Clean),
+    /// List your files that hold the same bytes, a megabyte or more each.
+    /// Looks, and changes nothing.
+    Copies(Copies),
 }
 
 #[derive(Args)]
@@ -104,6 +108,20 @@ struct Clean {
     json: bool,
 }
 
+#[derive(Args)]
+struct Copies {
+    /// The folder or drive to look in.
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    /// How many sets of copies to list, those that would give most back
+    /// first: 20 unless said.
+    #[arg(long, value_name = "N")]
+    top: Option<usize>,
+    /// Print JSON, one document, for a program.
+    #[arg(long)]
+    json: bool,
+}
+
 /// What a command came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Done {
@@ -117,6 +135,7 @@ fn main() -> ExitCode {
     let outcome = match &cli.command {
         Command::Scan(asked) => scan::run(asked, Home::of_this_account().as_ref(), &mut output),
         Command::Clean(asked) => clean::run(asked, Home::of_this_account().as_ref(), &mut output),
+        Command::Copies(asked) => copies::run(asked, Home::of_this_account().as_ref(), &mut output),
     };
     match outcome {
         Ok(Done::Whole) => ExitCode::SUCCESS,
@@ -146,6 +165,7 @@ mod tests {
             "midda clean --rules node_modules --dry-run",
             "midda clean C:\\Projects --rules node-modules,cargo-target --older-than 30 --yes",
             "midda clean D: --for-good --yes --json",
+            "midda copies C:\\Users\\ada --top 5 --json",
         ] {
             assert!(Cli::try_parse_from(line.split(' ')).is_ok(), "{line}");
         }

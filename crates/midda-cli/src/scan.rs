@@ -90,7 +90,7 @@ pub fn run(asked: &Scan, home: Option<&Home>, output: &mut Output) -> Result<Don
 pub fn read(root: &Path, output: &Output) -> Result<Index, String> {
     let progress = Progress::new();
     interrupt::stops(&progress);
-    let line = progress::Line::of(&progress, "Reading", output.attended());
+    let line = progress::Line::of(&progress, output.attended(), |progress| progress::said(progress, "Reading"));
     let tree = scan(root, &progress);
     drop(line);
     Ok(Index::new(tree.map_err(|error| error.to_string())?, SystemTime::now()))
@@ -99,7 +99,7 @@ pub fn read(root: &Path, output: &Output) -> Result<Index, String> {
 /// The reader's own rules with midda's, as the window has them. A file of
 /// theirs that does not read is said, and costs only itself: here it names
 /// what things are, and nothing is deleted by it.
-fn rules_of(home: Option<&Home>, output: &mut Output) -> RuleSet {
+pub fn rules_of(home: Option<&Home>, output: &mut Output) -> RuleSet {
     let Some(home) = home else {
         return RuleSet::shipped().clone();
     };

@@ -11,6 +11,7 @@ put the folder in `PATH` to type `midda` anywhere.
 > midda scan D:
 > midda scan D: --json
 > midda clean C:\Projects --rules node_modules --dry-run
+> midda copies C:\Users\ada
 ```
 
 Every command prints for a person, and with `--json` one JSON document for a
@@ -133,6 +134,47 @@ schtasks /Create /SC WEEKLY /D MON /ST 09:00 /TN "midda" /TR "C:\Tools\midda\mid
 ```
 
 Run it once with `--dry-run` first, and read the list.
+
+## `midda copies`
+
+Your files that hold the same bytes, a megabyte or more each: what the window
+lists under **Duplicates**.
+
+```console
+midda copies [PATH] [--top N] [--json]
+```
+
+| Option | |
+| --- | --- |
+| `--top N` | How many sets of copies to list, those that would give most back first. 20 unless said. |
+| `--json` | One JSON document, below. |
+
+Files of one length are read, first their first block and then whole, so it takes
+as long as the disk takes to read them. Ctrl+C stops it. Windows' files and
+programs' are not looked at, nor what a rule finds whole: a copy inside a
+`node_modules` goes with it.
+
+It looks, and changes nothing. A copy is made a second name of the file kept in
+the window, which asks which one that is.
+
+The document:
+
+| Key | |
+| --- | --- |
+| `root`, `smallest` | The folder, and the shortest file looked at, in bytes. |
+| `sets` | Each set: `digest`, the BLAKE3 hash of what the files hold; `holds`, what the copies take; `frees`, what linking them gives back; and `files` with `path`, `size`, `modified`, `names` and `kept`, which is true of the one midda would keep. |
+| `more` | The sets past those listed: `count` and `frees`. |
+| `count`, `copies`, `holds`, `frees` | All of them, listed or not: how many sets, how many copies beside the files kept, what the copies take, and what linking gives back. |
+| `refused` | Why the volume cannot give a file a second name, when it cannot. Then `frees` is zero. |
+| `unread` | The files that could not be read, each with `path` and `why`. |
+
+A copy with more than one of its `names` gives nothing back: its bytes stay under
+the others.
+
+```powershell
+# Every copy that is not the one kept
+(midda copies C:\Users\ada --top 1000 --json | ConvertFrom-Json).sets.files | Where-Object { -not $_.kept } | Select-Object path
+```
 
 ## A disk in a file
 

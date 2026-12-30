@@ -60,7 +60,7 @@ use std::time::SystemTime;
 use crate::consumers::{Classified, Consumer};
 use crate::platform;
 use crate::scanner::Progress;
-use crate::size::Size;
+use crate::size::{Size, SizeBasis};
 use crate::traits::Traits;
 use crate::tree::{NodeId, Tree};
 
@@ -290,6 +290,17 @@ pub struct Copies {
 }
 
 impl Copies {
+    /// What tells this set from every other: the hash, as it is written.
+    #[must_use]
+    pub fn key(&self) -> String {
+        use std::fmt::Write as _;
+
+        self.digest.iter().fold(String::with_capacity(64), |mut key, byte| {
+            let _ = write!(key, "{byte:02x}");
+            key
+        })
+    }
+
     /// What the copies take: every file but the one kept.
     #[must_use]
     pub fn holds(&self) -> Size {
@@ -318,6 +329,53 @@ pub struct Found {
     pub copies: Vec<Copies>,
     /// The files that could not be read, and are compared with nothing.
     pub unread: Vec<Unread>,
+}
+
+/// What a search found, in the order it is told and added up: the same for
+/// the window and the command line, whatever each says of a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing<'a> {
+    /// The sets listed, those whose linking gives most back first, each with
+    /// what that is.
+    pub sets: Vec<(&'a Copies, Size)>,
+    /// How many sets there are, and how many copies beside the files kept.
+    pub count: u64,
+    pub copies: u64,
+    /// What the copies take, and what linking them all gives back.
+    pub holds: Size,
+    pub frees: Size,
+    /// The sets past those listed: how many, and what they give back.
+    pub more: u64,
+    pub more_frees: Size,
+}
+
+impl Found {
+    /// The sets of copies, `limit` of them listed, those whose linking gives
+    /// most back on `basis` first. `linkable` is whether the volume links at
+    /// all ([`refused_on`]): where it does not, nothing comes back by linking,
+    /// and what takes most is first.
+    #[must_use]
+    pub fn listing(&self, basis: SizeBasis, linkable: bool, limit: usize) -> Listing<'_> {
+        let frees = |copies: &Copies| if linkable { copies.frees() } else { Size::zero() };
+        let mut sets: Vec<(&Copies, Size)> = self.copies.iter().map(|copies| (copies, frees(copies))).collect();
+        sets.sort_by(|(a, a_frees), (b, b_frees)| {
+            basis
+                .of(*b_frees)
+                .cmp(&basis.of(*a_frees))
+                .then_with(|| basis.of(b.holds()).cmp(&basis.of(a.holds())))
+                .then_with(|| a.files[0].path.cmp(&b.files[0].path))
+        });
+        let rest = sets.split_off(limit.min(sets.len()));
+        Listing {
+            count: self.copies.len() as u64,
+            copies: self.copies.iter().map(|copies| copies.files.len() as u64 - 1).sum(),
+            holds: self.copies.iter().map(Copies::holds).sum(),
+            frees: self.copies.iter().map(frees).sum(),
+            more: rest.len() as u64,
+            more_frees: rest.iter().map(|&(_, frees)| frees).sum(),
+            sets,
+        }
+    }
 }
 
 /// Why reading a file gave no hash.

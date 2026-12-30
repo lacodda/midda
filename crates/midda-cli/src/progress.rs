@@ -21,10 +21,10 @@ pub struct Line {
 }
 
 impl Line {
-    /// Counts `progress` on standard error when `attended`: in a log file or
-    /// a scheduled task's output it would be one line written a thousand
-    /// times over.
-    pub fn of(progress: &Arc<Progress>, doing: &'static str, attended: bool) -> Self {
+    /// Counts `progress`, as `said` says it, on standard error when
+    /// `attended`: in a log file or a scheduled task's output it would be one
+    /// line written a thousand times over.
+    pub fn of<P: Send + Sync + 'static>(progress: &Arc<P>, attended: bool, said: impl Fn(&P) -> String + Send + 'static) -> Self {
         let over = Arc::new(AtomicBool::new(false));
         let thread = attended
             .then(|| {
@@ -33,7 +33,7 @@ impl Line {
                     .name("midda-progress".into())
                     .spawn(move || {
                         while !over.load(Ordering::Relaxed) {
-                            let _ = write!(std::io::stderr(), "\r{:<WIDTH$}", said(&progress, doing));
+                            let _ = write!(std::io::stderr(), "\r{:<WIDTH$}", said(&progress));
                             std::thread::park_timeout(TICK);
                         }
                         let _ = write!(std::io::stderr(), "\r{:<WIDTH$}\r", "");
@@ -55,10 +55,10 @@ impl Drop for Line {
     }
 }
 
-/// What the line says now. The MFT reader reads its whole table before it
+/// What a line of a scan or a deletion says now. The MFT reader reads its whole table before it
 /// places an entry, so until then the number that moves is the records read,
 /// said as that.
-fn said(progress: &Progress, doing: &str) -> String {
+pub fn said(progress: &Progress, doing: &str) -> String {
     if progress.entries() == 0 && progress.records() > 0 {
         return format!("Reading the MFT: {} records", words::count(progress.records()));
     }

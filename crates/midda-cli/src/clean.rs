@@ -328,7 +328,7 @@ fn agreed(answer: &Answer, output: &mut Output) -> bool {
 fn take_all(index: &mut Index, plan: &[Going], log: &Log, answer: &mut Answer, output: &Output) -> bool {
     let progress = Progress::new();
     interrupt::stops(&progress);
-    let _line = progress::Line::of(&progress, "Deleting", output.attended());
+    let _line = progress::Line::of(&progress, output.attended(), |progress| progress::said(progress, "Deleting"));
     for (going, line) in plan.iter().zip(&mut answer.entries) {
         if progress.cancelled() {
             answer.stopped = true;
