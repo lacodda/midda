@@ -453,7 +453,7 @@ function LinkDialog({ stage, picks, back, root, linking, onLink, onClose }: Link
             disk. {PRICE}
           </ConfirmDialogDescription>
         </ConfirmDialogHeader>
-        <ConfirmDialogBody className="flex max-h-[50vh] flex-col gap-4 overflow-y-auto">
+        <ConfirmDialogBody className="flex flex-col gap-4">
           {running ? (
             <Running linking={linking} root={root} />
           ) : (

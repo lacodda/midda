@@ -22,7 +22,7 @@ cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 pnpm lint
 ```
 
-Requires Rust 1.90 or newer — the number in the workspace manifest is measured
+Requires Rust 1.95 or newer — the number in the workspace manifest is measured
 against the crates actually resolved, and a CI job builds on it so it cannot
 silently rot.
 

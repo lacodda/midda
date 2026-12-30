@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { cn } from 'dowel-ui'
+import { ScrollArea } from './scroll-area'
 
 /*
  * A list of a hundred thousand rows that puts a screenful in the DOM.
@@ -194,19 +194,23 @@ export function VirtualList<Row>({
   })
 
   return (
-    <div
-      ref={viewport}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+    <ScrollArea
+      // The list is the box that scrolls, under the line's overlay bar: a
+      // list one row past its height took the width of a bar from every row.
       // `tabIndex` because a box that scrolls has to be reachable: a keyboard
       // user with no focusable row inside cannot otherwise page through it.
-      tabIndex={0}
-      role="list"
-      aria-label={label}
-      className={cn(
-        'relative overflow-y-auto',
-        'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
-        className,
-      )}
+      render={
+        <div
+          role="list"
+          aria-label={label}
+          tabIndex={0}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        />
+      }
+      viewportRef={viewport}
+      orientation="vertical"
+      // On the box: the height the window is measured against.
+      className={className}
     >
       {/* The spacer is what the scrollbar measures. Without it the box is only
         * as tall as the rows drawn, and the reader can never scroll past the
@@ -249,6 +253,6 @@ export function VirtualList<Row>({
           })}
         </div>
       </div>
-    </div>
+    </ScrollArea>
   )
 }

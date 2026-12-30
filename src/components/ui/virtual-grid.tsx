@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react'
 import { cn } from 'dowel-ui'
+import { ScrollArea } from './scroll-area'
 import { scrollToShow, windowFor } from './virtual-list'
 
 /*
@@ -219,7 +220,7 @@ export function VirtualGrid({
         className={cn(
           'grid cursor-pointer items-center text-sm transition-colors',
           columns,
-          isChosen ? 'bg-accent-soft text-text' : 'hover:bg-soft',
+          isChosen ? 'bg-accent-soft text-text forced-selected' : 'hover:bg-soft',
         )}
         style={{ height: rowHeight }}
       >
@@ -229,24 +230,26 @@ export function VirtualGrid({
   })
 
   return (
-    <div
-      ref={box}
-      role="grid"
-      aria-label={label}
-      aria-rowcount={count + (headed ? 1 : 0)}
-      aria-activedescendant={current !== null && current >= start && current < end ? rowId(current) : undefined}
-      // One stop for the whole grid: the arrows move inside it.
-      tabIndex={0}
-      onKeyDown={onKeyDown}
-      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-      className={cn(
-        'relative overflow-auto',
-        // Inside the box: it scrolls, and a ring outside would be cut by
-        // whatever holds it.
-        'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent',
-        className,
-      )}
-      {...props}
+    <ScrollArea
+      // The grid is the box that scrolls, under the line's overlay bar: a
+      // grid one row past its height took the width of a bar from every
+      // column. One stop for the whole grid, whether it overflows or not: the
+      // arrows move inside it.
+      render={
+        <div
+          role="grid"
+          aria-label={label}
+          aria-rowcount={count + (headed ? 1 : 0)}
+          aria-activedescendant={current !== null && current >= start && current < end ? rowId(current) : undefined}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          {...props}
+        />
+      }
+      viewportRef={box}
+      // On the box: the height the window is measured against.
+      className={className}
     >
       {headed && (
         <div
@@ -274,7 +277,7 @@ export function VirtualGrid({
           </div>
         )}
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 

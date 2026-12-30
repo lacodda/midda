@@ -27,7 +27,7 @@ serde_json = "1"
 # reaches, the stash. Read as git reads it, without running git and without
 # writing - git's own `status` refreshes the index. furca reads repositories
 # with the same crate and version; only what reading needs is taken.
-gix = { version = "0.90.0", default-features = false, features = ["sha1", "status"] }
+gix = { version = "0.91.0", default-features = false, features = ["sha1", "status"] }
 # Which files of one length are copies of each other (duplicates): a hash
 # fast enough that the disk, not the sum, is what a search waits on, and
 # wide enough that two different files never share one. Linking checks

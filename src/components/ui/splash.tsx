@@ -74,11 +74,11 @@ export function Splash({
       <div className="text-[26px] leading-none font-semibold tracking-[0.02em]">{name}</div>
       {tagline ? <div className="text-sm text-dim">{tagline}</div> : null}
       {version ? <div className="mt-1.5 font-mono text-2xs text-faint">{version}</div> : null}
-      <div className="relative mt-4 h-0.5 w-40 overflow-hidden rounded-full bg-line">
+      <div className="relative mt-4 h-0.5 w-40 overflow-hidden rounded-full bg-line forced-edge">
         <div
           data-sweep={busy ? 'on' : 'off'}
           className={cn(
-            'absolute top-0 h-full rounded-full bg-accent',
+            'absolute top-0 h-full rounded-full bg-accent forced-fill',
             busy
               ? cn(
                   '-left-2/5 w-2/5',

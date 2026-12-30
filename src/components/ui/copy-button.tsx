@@ -51,7 +51,7 @@ export async function copyText(value: string): Promise<CopyFailure | null> {
   // Read defensively: outside a secure context `navigator.clipboard` is not
   // there at all, and calling into it would throw a TypeError that says
   // nothing about why.
-  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  const clipboard = navigator.clipboard as typeof navigator.clipboard | undefined
   if (clipboard?.writeText === undefined) return { reason: 'unavailable' }
   try {
     await clipboard.writeText(value)

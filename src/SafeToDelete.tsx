@@ -589,7 +589,7 @@ function DeleteDialog({ stage, picks, basis, root, deleting, onAgain, onBack, on
               : 'What is deleted for good gives its space back now. What goes to the Recycle Bin, Explorer restores; its space comes back once the bin is emptied. midda measures each again afterwards and writes down how it comes back.'}
           </ConfirmDialogDescription>
         </ConfirmDialogHeader>
-        <ConfirmDialogBody className="flex max-h-[50vh] flex-col gap-4 overflow-y-auto">
+        <ConfirmDialogBody className="flex flex-col gap-4">
           {running ? (
             <Running deleting={deleting} root={root} />
           ) : stage === 'again' ? (
