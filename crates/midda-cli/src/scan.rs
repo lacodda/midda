@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::{Instant, SystemTime};
 
 use midda_core::consumers::story;
-use midda_core::fresh::store::{self, EXTENSION};
+use midda_core::export::{self, Format, Listed, READ};
+use midda_core::fresh::store;
 use midda_core::home::Home;
 use midda_core::platform::{real_path, space_of};
 use midda_core::recycled::ago;
@@ -22,9 +23,11 @@ const SHARE: usize = 6;
 /// Reads the folder or the picture asked about, writes it to a file when
 /// asked, and prints what it says.
 pub fn run(asked: &Scan, home: Option<&Home>, output: &mut Output) -> Result<Done, String> {
-    if let Some(file) = &asked.out {
-        named_as_an_index(file)?;
-    }
+    let files = asked
+        .out
+        .iter()
+        .map(|file| Ok((file.as_path(), format_of(file)?)))
+        .collect::<Result<Vec<(&Path, Format)>, String>>()?;
     let rules = rules_of(home, output);
     let picture = asked.path.is_file();
     let (index, at, took, space) = if picture {
@@ -38,27 +41,28 @@ pub fn run(asked: &Scan, home: Option<&Home>, output: &mut Output) -> Result<Don
         (index, SystemTime::now(), Some(took), space_of(&root))
     };
 
-    if let Some(file) = &asked.out {
-        // Written as of the moment it is a picture of: a copy of a picture is
-        // not a newer one.
-        store::encode(&index, at)
-            .write_to(file)
-            .map_err(|error| format!("{} could not be written: {error}", file.display()))?;
-    }
-
-    let report = Report::of(
-        &index,
-        &rules,
-        Asked {
-            top: asked.top,
-            depth: usize::from(asked.depth),
+    let report = |unless_said: Listed| {
+        let asked = Asked {
+            top: asked.top.unwrap_or(unless_said.top),
+            depth: asked.depth.map_or(unless_said.depth, usize::from),
             at,
             took,
             space,
-        },
-    );
+        };
+        Report::of(&index, &rules, asked)
+    };
+    for &(file, format) in &files {
+        // Written as of the moment it is a picture of: a copy of a picture is
+        // not a newer one.
+        let bytes = export::written(format, &index, at, report);
+        export::put(&bytes, file).map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+    }
+
+    let report = report(READ);
     if asked.json {
-        output.json(&report)?;
+        output.json(&report);
+    } else if asked.markdown {
+        output.text(&export::markdown(&report));
     } else {
         tell(
             &report,
@@ -67,13 +71,17 @@ pub fn run(asked: &Scan, home: Option<&Home>, output: &mut Output) -> Result<Don
             output,
         );
     }
-    if let Some(file) = &asked.out {
-        let bytes = std::fs::metadata(file).map_or(0, |metadata| metadata.len());
-        output.aside(&format!(
-            "The picture is in {} ({}): open it in midda's window, on any computer. It holds the names of everything under the folder.",
-            file.display(),
-            words::bytes(bytes)
-        ));
+    for (file, format) in files {
+        let bytes = words::bytes(std::fs::metadata(file).map_or(0, |metadata| metadata.len()));
+        let file = file.display();
+        output.aside(&match format {
+            Format::Index => {
+                format!("The picture is in {file} ({bytes}): open it in midda's window, on any computer. It holds the names of everything under the folder.")
+            }
+            Format::Json | Format::Csv | Format::Markdown => {
+                format!("Written to {file} ({bytes}): the largest entries, and the rest of each folder as one line.")
+            }
+        });
     }
     Ok(Done::Whole)
 }
@@ -104,17 +112,15 @@ fn rules_of(home: Option<&Home>, output: &mut Output) -> RuleSet {
     rules
 }
 
-/// Refuses a name an index is not called by: `--out disk.json` is a reader
-/// who expects to read it, and what would be in it is not JSON.
-fn named_as_an_index(file: &Path) -> Result<(), String> {
-    let named = file.extension().is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION));
-    if named {
-        return Ok(());
-    }
-    Err(format!(
-        "--out writes midda's own index, which is a .{EXTENSION} file: --out {}. For JSON, use --json.",
-        file.with_extension(EXTENSION).display()
-    ))
+/// What `file` is to hold, by its name. One that says nothing midda writes is
+/// refused before anything is read: minutes later is a poor time to learn it.
+fn format_of(file: &Path) -> Result<Format, String> {
+    Format::of(file).ok_or_else(|| {
+        format!(
+            "--out writes what the name of the file says, and {} says nothing midda writes. There are .midx, the whole picture, which midda opens again; .csv, a table; .json; and .md, a text.",
+            file.display()
+        )
+    })
 }
 
 /// Prints `report` for a person. `picture` is the file it was read from and
@@ -235,9 +241,10 @@ mod tests {
         Scan {
             path,
             json: false,
-            out: None,
-            top: 20,
-            depth: 1,
+            markdown: false,
+            out: Vec::new(),
+            top: None,
+            depth: None,
         }
     }
 
@@ -281,8 +288,8 @@ mod tests {
         let (mut output, live, aside) = printed();
         let asked = Scan {
             json: true,
-            out: Some(file.clone()),
-            depth: 3,
+            out: vec![file.clone()],
+            depth: Some(3),
             ..of(root.clone())
         };
         run(&asked, Some(&home), &mut output).expect("written");
@@ -293,7 +300,7 @@ mod tests {
         let (mut output, back, _) = printed();
         let asked = Scan {
             json: true,
-            depth: 3,
+            depth: Some(3),
             ..of(file.clone())
         };
         run(&asked, Some(&home), &mut output).expect("read back");
@@ -312,15 +319,54 @@ mod tests {
     #[test]
     fn a_picture_is_not_written_under_a_name_that_promises_something_else() {
         let (dir, root, home) = fixture();
-        let file = dir.path().join("index.json");
+        let good = dir.path().join("disk.csv");
+        let file = dir.path().join("disk.xlsx");
         let (mut output, out, _) = printed();
         let asked = Scan {
-            out: Some(file.clone()),
+            out: vec![good.clone(), file.clone()],
             ..of(root)
         };
         let why = run(&asked, Some(&home), &mut output).expect_err("refused");
-        assert!(why.contains("index.midx") && why.contains("--json"), "{why}");
-        assert!(!file.exists() && out.text().is_empty(), "before anything is read");
+        assert!(why.contains("disk.xlsx") && why.contains(".csv"), "{why}");
+        assert!(!good.exists() && !file.exists() && out.text().is_empty(), "before anything is read");
+    }
+
+    #[test]
+    fn what_is_searched_lists_more_than_what_is_read_unless_told() {
+        let (dir, root, home) = fixture();
+        let in_a_file = |extension: &str| dir.path().join(format!("disk.{extension}"));
+        let asked = |top, depth| Scan {
+            out: ["csv", "json", "md"].map(in_a_file).to_vec(),
+            markdown: true,
+            top,
+            depth,
+            ..of(root.clone())
+        };
+        let read = |extension| std::fs::read_to_string(in_a_file(extension)).expect("written");
+
+        let (mut output, out, aside) = printed();
+        run(&asked(None, None), Some(&home), &mut output).expect("written");
+        assert!(
+            out.text().starts_with("**What fills ") && !out.text().contains("node_modules/a"),
+            "{}",
+            out.text()
+        );
+        assert_eq!(aside.text().lines().count(), 3, "{}", aside.text());
+        let json: serde_json::Value = serde_json::from_str(&read("json")).expect("JSON");
+        let app = &json["root"]["children"][0];
+        assert_eq!(app["children"][0]["children"][0]["name"], "a", "three levels down");
+        assert!(app["children"][0]["children"][0]["children"].is_null(), "and no further");
+        assert!(read("csv").contains("node_modules"), "{}", read("csv"));
+        assert_eq!(read("md"), out.text(), "a text is read, in a file as on a screen");
+
+        let (mut output, _, _) = printed();
+        run(&asked(Some(1), Some(1)), Some(&home), &mut output).expect("written again");
+        assert_eq!(
+            read("csv").lines().count(),
+            4,
+            "the heading, the folder, one entry and the rest: {}",
+            read("csv")
+        );
     }
 
     #[test]
@@ -343,7 +389,7 @@ mod tests {
         let (mut output, out, _) = printed();
         run(
             &Scan {
-                top: 2,
+                top: Some(2),
                 ..of(dir.path().to_path_buf())
             },
             Some(&home),

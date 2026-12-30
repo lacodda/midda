@@ -99,7 +99,7 @@ pub fn run(asked: &Clean, home: Option<&Home>, output: &mut Output) -> Result<Do
     }
     if asked.dry_run || plan.is_empty() {
         if asked.json {
-            output.json(&answer)?;
+            output.json(&answer);
         }
         return Ok(Done::Whole);
     }
@@ -110,7 +110,7 @@ pub fn run(asked: &Clean, home: Option<&Home>, output: &mut Output) -> Result<Do
 
     let whole = take_all(&mut index, &plan, &home.deletions(), &mut answer, output);
     if asked.json {
-        output.json(&answer)?;
+        output.json(&answer);
     } else {
         tell_done(&answer, output);
     }

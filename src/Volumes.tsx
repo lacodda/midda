@@ -115,7 +115,7 @@ export function Volumes({ volumes, onPick, onBrowse, onPicture }: VolumesProps) 
             variant="ghost"
             size="sm"
             onClick={onPicture}
-            title="A picture of a disk in a file, written with midda scan --out: another computer's, or this one's as it was."
+            title="A picture of a disk in a file, saved from midda's window or with midda scan --out: another computer's, or this one's as it was."
           >
             Open an index…
           </Button>

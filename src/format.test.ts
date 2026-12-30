@@ -20,6 +20,7 @@ import {
   formatPerDay,
   formatRunway,
   describeSnapshot,
+  fileNameFor,
   formatSigned,
   relativeTo,
   reportMarkdown,
@@ -419,6 +420,16 @@ describe('describeSnapshot', () => {
     const now = Date.UTC(2026, 9, 8, 15, 0)
     expect(describeSnapshot({ kind: 'last', at: now - 3_600_000 }, now)).toMatch(/^Last time · /)
     expect(describeSnapshot({ kind: 'taken', at: null }, now)).toBe('Taken · an unknown moment')
+  })
+})
+
+describe('fileNameFor', () => {
+  it('is the folder and the day, in what a file can be called', () => {
+    const at = new Date(2026, 0, 5, 23, 59)
+    expect(fileNameFor('C:\\Work\\app', at)).toBe('app 2026-01-05.midx')
+    expect(fileNameFor('C:\\Work\\app\\', at)).toBe('app 2026-01-05.midx')
+    expect(fileNameFor('D:\\', at)).toBe('D 2026-01-05.midx')
+    expect(fileNameFor('/', at)).toBe('disk 2026-01-05.midx')
   })
 })
 

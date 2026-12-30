@@ -63,6 +63,19 @@ pub fn count(count: u64) -> String {
     out
 }
 
+/// `text` as Markdown code: a path in a chat, whose underscores would be read
+/// as emphasis. A name with a backtick in it is fenced by more of them than it
+/// has in a row, which is how Markdown says that one is meant.
+#[must_use]
+pub fn code(text: &str) -> String {
+    let longest = text.split(|character| character != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(longest + 1);
+    // One at either end would join the fence, and is held off by a space that
+    // Markdown takes away again.
+    let room = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    format!("{fence}{room}{text}{room}{fence}")
+}
+
 /// How long something took, as the window's `formatDuration` writes it:
 /// `0.8 s`, `12 s`, `2 min 5 s`. Tenths only under ten seconds, where they
 /// tell one scanner from the other.
@@ -102,6 +115,18 @@ mod tests {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "test sizes are small and positive")]
     fn of(gigabytes: f64) -> u64 {
         (gigabytes * GB as f64) as u64
+    }
+
+    #[test]
+    fn code_is_fenced_by_more_backticks_than_it_has() {
+        for (text, said) in [
+            (r"C:\a__b", r"`C:\a__b`"),
+            ("a `b` c", "``a `b` c``"),
+            ("a``b", "```a``b```"),
+            ("`a", "`` `a ``"),
+        ] {
+            assert_eq!(code(text), said);
+        }
     }
 
     #[test]

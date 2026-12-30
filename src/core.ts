@@ -580,6 +580,21 @@ export function takeSnapshot(): Promise<SnapshotRow> {
   return invoke<SnapshotRow>('take_snapshot')
 }
 
+/** What the folder on screen can be written as, by what the name of the file
+ * ends in, the whole picture first. Mirrors `Format` in midda-core's export. */
+export const FILE_FORMS = [
+  { name: 'Picture for midda', extensions: [PICTURE_EXTENSION] },
+  { name: 'Table', extensions: ['csv'] },
+  { name: 'Text', extensions: ['md'] },
+  { name: 'JSON', extensions: ['json'] },
+]
+
+/** Writes the folder on screen to `file`, as its name says; what the file
+ * takes, in bytes. */
+export function saveAsFile(file: string): Promise<number> {
+  return invoke<number>('save_as_file', { file })
+}
+
 export function deleteSnapshot(name: string): Promise<void> {
   return invoke<void>('delete_snapshot', { name })
 }

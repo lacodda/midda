@@ -423,6 +423,17 @@ export function describeSnapshot(snapshot: { kind: 'last' | 'taken'; at: number 
   return snapshot.kind === 'last' ? `Last time · ${when}` : `Taken · ${when}`
 }
 
+/** What a file with this folder in it is called, until the reader says: the
+ * folder's own name and the day, `Projects 2026-12-30.midx` - and `D` for a
+ * whole drive, whose colon no file's name can have. */
+export function fileNameFor(root: string, at: Date): string {
+  const last = root.split(/[\\/]/).filter((part) => part !== '').at(-1) ?? ''
+  const name = last.replace(/[<>:"|?*]/g, '')
+  const two = (number: number) => String(number).padStart(2, '0')
+  const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`
+  return `${name === '' ? 'disk' : name} ${day}.midx`
+}
+
 /** What a place in a report is, in words. */
 export function describePlace(place: { kind: 'gone' | 'new' | 'replaced' | 'files'; isDirectory: boolean; entries: number }): string {
   const entries = `${formatCount(place.entries)} ${place.entries === 1 ? 'entry' : 'entries'}`

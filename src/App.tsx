@@ -602,7 +602,7 @@ export default function App() {
                   </SegmentedControl>
                 )}
 
-                {stage.at === 'open' && !pictured && <SnapshotMenu onCompared={showComparison} onPicture={() => void choosePicture()} />}
+                {stage.at === 'open' && !pictured && <SnapshotMenu root={stage.target.path} onCompared={showComparison} onPicture={() => void choosePicture()} />}
 
                 {/* Where a folder has its snapshots, a picture has the next
                     picture: whoever was sent one is often sent two. */}

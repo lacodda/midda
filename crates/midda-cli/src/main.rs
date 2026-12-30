@@ -56,17 +56,24 @@ struct Scan {
     /// Print JSON, one document, for a program.
     #[arg(long)]
     json: bool,
-    /// Also write the whole picture to this file, for midda's window to open
-    /// here or on another computer. Holds every name under the folder, and
-    /// the contents of nothing.
-    #[arg(long, value_name = "FILE.midx")]
-    out: Option<PathBuf>,
-    /// How many entries of each folder to list, the largest first.
-    #[arg(long, value_name = "N", default_value_t = 20)]
-    top: usize,
-    /// How many levels down to list.
-    #[arg(long, value_name = "N", default_value_t = 1)]
-    depth: u8,
+    /// Print Markdown: why it is full, who holds what and the largest
+    /// entries, to paste into a chat or a note.
+    #[arg(long, conflicts_with = "json")]
+    markdown: bool,
+    /// Also write it to a file, as its name says: `.midx`, the whole picture,
+    /// for midda's window to open here or on another computer; `.csv`, a
+    /// table; `.json`; `.md`. Can be given more than once. Each holds the
+    /// names of what is under the folder, and the contents of nothing.
+    #[arg(long, value_name = "FILE")]
+    out: Vec<PathBuf>,
+    /// How many entries of each folder to list, the largest first: 20 unless
+    /// said, and 100 in a table or a JSON file.
+    #[arg(long, value_name = "N")]
+    top: Option<usize>,
+    /// How many levels down to list: 1 unless said, and 3 in a table or a
+    /// JSON file.
+    #[arg(long, value_name = "N")]
+    depth: Option<u8>,
 }
 
 #[derive(Args)]
@@ -133,6 +140,8 @@ mod tests {
         for line in [
             "midda scan D: --json",
             "midda scan . --out disk.midx --top 5 --depth 2",
+            "midda scan D: --out disk.csv --out disk.midx",
+            "midda scan D: --markdown",
             "midda scan disk.midx",
             "midda clean --rules node_modules --dry-run",
             "midda clean C:\\Projects --rules node-modules,cargo-target --older-than 30 --yes",

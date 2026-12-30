@@ -97,7 +97,8 @@
 //!
 //! What the window and the command line both do is here, once. [`findings`]
 //! takes a finding from the rule that names it to the line in the log that
-//! says it went; [`report`] says what a whole picture says in one document;
+//! says it went; [`report`] says what a whole picture says in one document,
+//! and [`export`] writes a picture to a file as one, as a table or as text;
 //! [`home`] is where midda keeps its log and reads the reader's own rules,
 //! whichever door is asked. An index written to a file by one computer is
 //! read on another ([`fresh::store::load_file`]) as a picture: looked at, and
@@ -156,6 +157,7 @@ pub mod delete;
 pub mod deletions;
 pub mod duplicates;
 pub mod error;
+pub mod export;
 pub mod findings;
 pub mod fresh;
 pub mod growth;

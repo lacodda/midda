@@ -32,7 +32,7 @@ rather than minutes, and gives the same figures.
 What occupies a folder: how much, what it is for, and its largest entries.
 
 ```console
-midda scan [PATH] [--json] [--out FILE.midx] [--top N] [--depth N]
+midda scan [PATH] [--json | --markdown] [--out FILE]... [--top N] [--depth N]
 ```
 
 `PATH` is a folder, a drive - `D:` is the whole drive, whatever folder you were
@@ -41,10 +41,11 @@ in.
 
 | Option | |
 | --- | --- |
-| `--top N` | How many entries of each folder to list, the largest first. 20 unless said. What is past them is one line, so a level always adds up. |
-| `--depth N` | How many levels down to list. 1 unless said. |
+| `--top N` | How many entries of each folder to list, the largest first: 20 unless said, and 100 in a `.csv` or `.json` file. What is past them is one line, so a level always adds up. |
+| `--depth N` | How many levels down to list: 1 unless said, and 3 in a `.csv` or `.json` file. |
 | `--json` | One JSON document, below. |
-| `--out FILE.midx` | Also write the whole picture to a file. See [A disk in a file](#a-disk-in-a-file). |
+| `--markdown` | A text to paste into a chat or a note: why it is as full as it is, who holds what, and the largest entries. |
+| `--out FILE` | Also write it to a file, as [the name of the file says](#a-disk-in-a-file). Can be given more than once. |
 
 The document:
 
@@ -135,12 +136,41 @@ Run it once with `--dry-run` first, and read the list.
 
 ## A disk in a file
 
-`--out` writes the whole picture - every entry, not only the ones listed - into
-one file:
+`--out` writes a file, and its name says what goes in it:
+
+| Name | |
+| --- | --- |
+| `disk.midx` | The whole picture - every entry, not only the ones listed. The one midda opens again. |
+| `disk.csv` | The entries listed, as a table for a spreadsheet. |
+| `disk.md` | What `--markdown` prints. |
+| `disk.json` | What `--json` prints, and more of it. |
+
+One read of a disk can give several:
 
 ```console
-> midda scan D: --out server.midx
+> midda scan D: --out server.midx --out server.csv
 ```
+
+The window writes the same four: **Snapshots**, then **Save as a file…**.
+
+### The table
+
+A line for the folder, then its largest entries, each followed by what is in it,
+100 of each folder and three levels unless `--top` and `--depth` say otherwise.
+
+| Column | |
+| --- | --- |
+| `depth` | 0 for the folder, 1 for what is in it, and so on. A folder's line counts everything in it, so pick one depth before adding a column up. |
+| `path` | Where it is. |
+| `kind` | `directory`, `file`, or `rest`: what the folder at `path` has past the entries listed, added up. |
+| `allocated`, `logical` | On disk and by size, in bytes. |
+| `entries` | How many entries it is, itself included; for `rest`, how many of the folder's own. |
+| `modified_utc`, `accessed_utc` | When anything in it was last written, and when a file in it was last opened where the volume keeps that. |
+
+In Excel, bring it in with **Data > From Text/CSV**. Where the decimal sign is a
+comma, a double click puts each line in one cell: Excel expects semicolons there.
+
+### The whole picture
 
 Open it on another computer: in midda's window with **Open an index…**, by
 dropping the file on `midda-desktop.exe`, or with `midda scan server.midx`. The
@@ -153,9 +183,10 @@ computer's, and the one here is somebody else's. What only the files could say -
 whether a shortcut leads anywhere, whether a working copy is on its remote - is
 counted, not guessed.
 
-The file holds **the name, size and dates of everything under the folder**, and
+A `.midx` holds **the name, size and dates of everything under the folder**, and
 the contents of nothing. Names say a lot: read it as you would a directory
-listing before you send it. It takes some 45 bytes an entry, and zips well, which
+listing before you send it - and the other three the same way: they name the
+entries they list. It takes some 45 bytes an entry, and zips well, which
 an issue tracker that takes only known kinds of files will want anyway.
 
 It is written in the format midda saves its own index in, which may change

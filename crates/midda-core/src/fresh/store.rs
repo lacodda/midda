@@ -24,8 +24,8 @@
 //! The same file, kept under another name, is a snapshot: a picture of the
 //! folder at a moment, compared later with another ([`crate::snapshot`]).
 //! One format for both — a snapshot is a saved index nobody brings up to date.
-//! And the same file again, written where the reader says by `midda scan
-//! --out`, is how a picture of one computer's disk is opened on another
+//! And the same file again, written where the reader says ([`crate::export`]),
+//! is how a picture of one computer's disk is opened on another
 //! (ADR 0022).
 
 use std::fs::File;
@@ -155,13 +155,13 @@ impl Encoded {
     ///
     /// When the file cannot be written.
     pub fn write_to(&self, path: &Path) -> std::io::Result<()> {
-        let partial = path.with_extension("midx.partial");
-        {
-            let mut out = File::create(&partial)?;
-            out.write_all(&self.bytes)?;
-            out.sync_all()?;
-        }
-        std::fs::rename(&partial, path)
+        crate::export::put(&self.bytes, path)
+    }
+
+    /// The bytes of the file, for who puts them there.
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
     }
 
     /// How many bytes the file will take.

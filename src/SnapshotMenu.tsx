@@ -1,4 +1,5 @@
 import { useCallback, useState } from 'react'
+import { save } from '@tauri-apps/plugin-dialog'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -15,18 +16,22 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from '@/c
 import {
   compareSnapshots,
   deleteSnapshot,
+  FILE_FORMS,
   listSnapshots,
+  saveAsFile,
   takeSnapshot,
   type ComparisonSummary,
   type SnapshotRow,
   type Snapshots,
 } from '@/core'
-import { describeSnapshot, formatBytes, formatCount } from '@/format'
+import { describeSnapshot, fileNameFor, formatBytes, formatCount } from '@/format'
 
 /** What "to" is when it is the folder as it is, rather than a snapshot. */
 const NOW = 'now'
 
 interface SnapshotMenuProps {
+  /** The folder open. */
+  root: string
   /** A comparison was made: the window shows it. */
   onCompared: (summary: ComparisonSummary) => void
   /** The reader has a picture of a disk in a file, to open in place of this
@@ -46,14 +51,16 @@ interface SnapshotMenuProps {
  * snapshot is a file in the user's data folder, and the window is not the
  * only thing that can delete one.
  */
-export function SnapshotMenu({ onCompared, onPicture }: SnapshotMenuProps) {
+export function SnapshotMenu({ root, onCompared, onPicture }: SnapshotMenuProps) {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<Snapshots | null>(null)
   const [from, setFrom] = useState<string | null>(null)
   const [to, setTo] = useState<string>(NOW)
   /** What is running: a press of a button the reader should not press twice. */
-  const [busy, setBusy] = useState<'taking' | 'comparing' | null>(null)
+  const [busy, setBusy] = useState<'taking' | 'comparing' | 'saving' | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+  /** The file the folder was just written to, and what it takes. */
+  const [saved, setSaved] = useState<string | null>(null)
   /** The snapshot the reader asked to delete, waiting on their answer. */
   const [doomed, setDoomed] = useState<SnapshotRow | null>(null)
 
@@ -80,6 +87,7 @@ export function SnapshotMenu({ onCompared, onPicture }: SnapshotMenuProps) {
       setOpen(next)
       if (next) {
         setFailure(null)
+        setSaved(null)
         void reload()
       }
     },
@@ -98,6 +106,21 @@ export function SnapshotMenu({ onCompared, onPicture }: SnapshotMenuProps) {
       setBusy(null)
     }
   }, [reload])
+
+  const saveAs = useCallback(async () => {
+    setBusy('saving')
+    setFailure(null)
+    setSaved(null)
+    try {
+      const file = await save({ defaultPath: fileNameFor(root, new Date()), filters: FILE_FORMS })
+      if (typeof file !== 'string') return
+      setSaved(`Saved to ${file} · ${formatBytes(await saveAsFile(file))}`)
+    } catch (cause) {
+      setFailure(String(cause))
+    } finally {
+      setBusy(null)
+    }
+  }, [root])
 
   const compare = useCallback(async () => {
     if (from === null) return
@@ -230,10 +253,27 @@ export function SnapshotMenu({ onCompared, onPicture }: SnapshotMenuProps) {
             </Button>
           </div>
 
-          {/* The other kind of picture: a whole disk in a file, which may be
-              another computer's. */}
+          {/* The other kind of picture: one in a file of the reader's own,
+              which may be another computer's. Out first, then in. */}
           <p className="mt-3 border-t border-line pt-3 text-xs text-dim">
-            A picture of another disk, written with <code className="font-mono">midda scan --out</code>, opens in place of this folder.{' '}
+            This folder can go into a file: all of it, for midda on another computer, or its largest entries as a table or a text.{' '}
+            <Button
+              variant="link"
+              className="text-xs"
+              disabled={notNow !== null || busy !== null}
+              title={notNow ?? 'The names, sizes and dates of what is in the folder, and the contents of nothing'}
+              onClick={() => void saveAs()}
+            >
+              {busy === 'saving' ? 'Saving…' : 'Save as a file…'}
+            </Button>
+          </p>
+          {saved !== null && (
+            <p role="status" className="mt-1 text-xs break-words">
+              {saved}
+            </p>
+          )}
+          <p className="mt-2 text-xs text-dim">
+            A picture saved so, here or on another computer, opens in place of this folder.{' '}
             <Button
               variant="link"
               className="text-xs"

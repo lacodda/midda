@@ -53,6 +53,7 @@ pub fn run() {
             session::changes_since,
             session::snapshots,
             session::take_snapshot,
+            session::save_as_file,
             session::delete_snapshot,
             session::compare_snapshots,
             session::comparison_report,

@@ -278,7 +278,7 @@ impl Teller<'_> {
     /// The path of `id`; with `marked`, as Markdown code.
     fn path(&self, id: NodeId, marked: bool) -> String {
         let path = self.tree.path_of(id).display().to_string();
-        if marked { format!("`{path}`") } else { path }
+        if marked { words::code(&path) } else { path }
     }
 
     /// The paragraph and every consumer's places, as Markdown.
@@ -301,7 +301,7 @@ impl Teller<'_> {
                 let _ = write!(brief, "; compacting gives back about {}", words::bytes(back));
             }
             for line in share.lines.iter().take(PLACES_LISTED) {
-                let path = format!("`{}`", self.tree.path_of(Classified::entry_of(line)).display());
+                let path = words::code(&self.tree.path_of(Classified::entry_of(line)).to_string_lossy());
                 let what = match (self.classified.name_of(self.rules, self.tree, share.consumer, line), line.loose) {
                     (Some(name), true) => format!("{name} in {path}"),
                     (None, true) => format!("files directly in {path}"),

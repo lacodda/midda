@@ -64,6 +64,7 @@ use midda_core::consumers::{self, Classified, Consumer, Summary};
 use midda_core::delete::{self, Removed, Way};
 use midda_core::deletions::{Deletion, Log};
 use midda_core::duplicates::{self, Hashes, Searching, Unlinked};
+use midda_core::export::{self, Format};
 use midda_core::findings::{self, Described, Going, Settled};
 use midda_core::fresh::since::{Change, Changes};
 use midda_core::fresh::store::{self, Unusable};
@@ -71,7 +72,8 @@ use midda_core::growth::{self, Growers};
 use midda_core::home::Home;
 use midda_core::layers::{self, Layer, Untouched};
 use midda_core::order::{self, Sort, Span};
-use midda_core::platform::{Space, epoch_millis, real_path};
+use midda_core::platform::{Space, epoch_millis, real_path, space_of};
+use midda_core::report::{self, Asked};
 use midda_core::rules::cleanup::{Ran, Reach};
 use midda_core::rules::own::RulesFile;
 use midda_core::rules::{self, Finding, Group, Risk, RuleSet, Survey};
@@ -1320,6 +1322,48 @@ pub async fn take_snapshot(session: tauri::State<'_, Session>) -> Result<Snapsho
         .map_err(|error| error.to_string())?
         .map(SnapshotRow::from)
         .map_err(|error| format!("the snapshot could not be written: {error}"))
+}
+
+/// Writes the folder on screen to `file`, in the form its name asks for: the
+/// whole picture, a table, a text or JSON ([`export`]). What the file takes.
+///
+/// # Errors
+///
+/// When nothing is open, the picture is not current yet, the name asks for
+/// none of the forms, or the file cannot be written.
+#[tauri::command]
+pub async fn save_as_file(file: String, session: tauri::State<'_, Session>) -> Result<u64, String> {
+    let shared = Arc::clone(&session.shared);
+    tauri::async_runtime::spawn_blocking(move || save_in(&shared, Path::new(&file)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn save_in(shared: &RwLock<State>, file: &Path) -> Result<u64, String> {
+    let format = Format::of(file).ok_or_else(|| {
+        let known: Vec<String> = Format::ALL.iter().map(|format| format!(".{}", format.extension())).collect();
+        format!("the name of the file says what goes in it, and midda writes {}", known.join(", "))
+    })?;
+    let bytes = {
+        let state = shared.read().map_err(poisoned)?;
+        not_current(&state)?;
+        let index = state.index.as_ref().ok_or_else(|| "nothing has been read yet".to_owned())?;
+        // A picture stays of the moment it is of, and its volume is not here
+        // to be asked how full it is.
+        let at = as_of(&state);
+        export::written(format, index, at, |listed| {
+            let asked = Asked {
+                top: listed.top,
+                depth: listed.depth,
+                at,
+                took: state.took,
+                space: state.picture.is_none().then(|| space_of(index.tree().root_path())).flatten(),
+            };
+            report::Report::of(index, &state.rules.0, asked)
+        })
+    };
+    export::put(&bytes, file).map_err(|error| format!("{} could not be written: {error}", file.display()))?;
+    Ok(bytes.len() as u64)
 }
 
 /// Deletes the snapshot called `name`.
@@ -3674,6 +3718,50 @@ mod tests {
     }
 
     fn opened(index: Index) -> RwLock<State> {
+    #[test]
+    fn the_folder_is_written_as_the_name_of_the_file_says() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let root = dir.path().join("disk");
+        write(&root.join("app/one.bin"), 30_000);
+        write(&root.join("notes.txt"), 500);
+        let shared = opened(index_of(&root));
+
+        let table = dir.path().join("disk.csv");
+        let took = save_in(&shared, &table).expect("written");
+        assert_eq!(took, std::fs::metadata(&table).expect("there").len());
+        assert!(
+            std::fs::read_to_string(&table).expect("read").contains("one.bin"),
+            "three levels, not only the first"
+        );
+
+        // The whole picture is read back by the window as one, and written on
+        // as of the moment it is of.
+        let picture = dir.path().join("disk.midx");
+        save_in(&shared, &picture).expect("written");
+        let there = RwLock::new(State::default());
+        picture_in(&there, &picture).expect("read back");
+        let at = as_of(&there.read().expect("the state"));
+        let json = dir.path().join("again.json");
+        save_in(&there, &json).expect("a picture is saved as well");
+        let document: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&json).expect("read")).expect("JSON");
+        assert_eq!(document["at"], serde_json::json!(epoch_millis(at)));
+        assert_eq!(document["root"]["size"]["logical"], 30_500);
+
+        let why = save_in(&shared, &dir.path().join("disk.xlsx")).expect_err("not a form midda writes");
+        assert!(why.contains(".midx") && why.contains(".csv"), "{why}");
+    }
+
+    #[test]
+    fn last_times_picture_is_not_written_under_todays_date() {
+        let dir = tempfile::tempdir().expect("a folder");
+        write(&dir.path().join("one.bin"), 10);
+        let shared = opened(index_of(dir.path()));
+        shared.write().expect("the state").freshness.saved_at = Some(1);
+        let file = dir.path().join("disk.midx");
+        assert!(save_in(&shared, &file).is_err());
+        assert!(!file.exists());
+    }
+
         RwLock::new(State {
             root: Some(index.tree().root_path().to_path_buf()),
             index: Some(index),

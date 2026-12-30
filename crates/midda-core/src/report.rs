@@ -62,6 +62,10 @@ pub struct Report {
     pub skipped: Vec<Skipped>,
     /// What it is all for, as a paragraph.
     pub story: String,
+    /// The same with who holds what, as Markdown: a text of its own
+    /// ([`crate::export::markdown`]), and no key of the document.
+    #[serde(skip)]
+    pub brief: String,
     /// Each consumer that holds anything, the most first.
     pub consumers: Vec<ConsumerShare>,
     /// The folder itself, and the largest of what is in it.
@@ -149,6 +153,7 @@ impl Report {
             shared_bytes: tree.shared().reclaimed.allocated,
             skipped: tree.skipped().to_vec(),
             story: told.text,
+            brief: told.brief,
             consumers: summary
                 .shares
                 .iter()
