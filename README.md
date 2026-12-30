@@ -37,9 +37,11 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 **Deleting, written down.** Pick what can go - an entry, or a whole group - and confirm one list that names both ways: what comes back as it was is deleted for good, since the Recycle Bin would only move it; what may not goes to the bin, and is never deleted instead when the bin will not take it. Deleting a careful one for good is asked about twice. Every deletion is measured and logged with how it comes back: `pnpm install`, and the folder to run it in.
 
+**From Explorer.** One checkbox on the first screen puts *Analyze in midda* on the menu of a folder, a drive and the empty space of an open folder. No administrator, for your account only, and the same checkbox takes it off.
+
 ## Install
 
-Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`; `midda.exe` beside it is the command line. Nothing is installed: the folder is the program, and what it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`.
+Windows 10 or 11, x64: download the `x86_64-pc-windows-msvc` archive from the [latest release](https://github.com/lacodda/midda/releases/latest), unpack it anywhere and run `midda-desktop.exe`; `midda.exe` beside it is the command line. Nothing is installed: the folder is the program. What it keeps between runs lives in `%LOCALAPPDATA%\com.lacodda.midda`, and your rules in `%APPDATA%\com.lacodda.midda`. Before deleting the folder for good, take the entry off Explorer's menu if you put it there.
 
 ## Privileges
 

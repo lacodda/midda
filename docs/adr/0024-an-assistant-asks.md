@@ -8,7 +8,7 @@ Status: accepted
 "Why is my disk full" is asked of an assistant as often as of a program, and an
 assistant with a shell answers it by listing folders for minutes and guessing
 what is safe. midda knows: which rule found a folder, what brings it back, what
-grew since last week. ADR 0021 gave that to scripts, one command at a time, each
+grew since last week. ADR 0022 gave that to scripts, one command at a time, each
 reading the disk from the start.
 
 ## Decision

@@ -43,13 +43,22 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Launch {
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--scan" => launch.open = args.next().map(|path| Open::Folder(path.into())),
+            "--scan" => launch.open = args.next().map(|path| Open::Folder(folder_said(&path))),
             "--after" => launch.after = args.next().and_then(|pid| pid.parse().ok()),
             file if is_index(file) => launch.open = Some(Open::Picture(file.into())),
             _ => {}
         }
     }
     launch
+}
+
+/// The folder an argument names. Explorer's entry over a drive runs `--scan
+/// "%1"` with `C:\` in it, and `"C:\"` arrives as `C:"`: the backslash takes the
+/// quote for its own ([`quote`]). No name on Windows has a quote in it, so one
+/// at the end can only be that.
+fn folder_said(arg: &str) -> PathBuf {
+    arg.strip_suffix('"')
+        .map_or_else(|| PathBuf::from(arg), |path| PathBuf::from(format!("{path}\\")))
 }
 
 /// Whether an argument is an index file, by its name.
@@ -167,6 +176,29 @@ pub async fn accelerate(path: Option<String>, app: tauri::AppHandle) -> Result<(
     Ok(())
 }
 
+/// Gives this elevated window a WebView folder of its own.
+///
+/// Two WebViews at different elevation cannot share one, and the second fails
+/// to open. "Accelerate" closes the ordinary window before it opens this one,
+/// but the reader can open another meanwhile - from Explorer's menu, the
+/// next folder - and that one would not come up. Nothing is lost by the
+/// two: what midda remembers is in files of its own ([`crate::settings`]).
+///
+/// Called before anything else of the process is running.
+pub fn keep_apart(home: &midda_core::home::Home) {
+    // The variable is WebView2's own, and stronger than the folder Tauri
+    // names. One set by whoever started midda is theirs.
+    const FOLDER: &str = "WEBVIEW2_USER_DATA_FOLDER";
+    if std::env::var_os(FOLDER).is_none() {
+        // SAFETY: `run` calls this before the application, and so before any
+        // other thread, exists.
+        #[allow(unsafe_code, reason = "Tauri has no other way to name the folder of a window made from its configuration")]
+        unsafe {
+            std::env::set_var(FOLDER, home.data().join("EBWebView-administrator"));
+        }
+    }
+}
+
 /// Waits for the process that asked for this one to close, for a few seconds
 /// at most. Called before the window is built.
 pub fn wait_for(pid: u32) {
@@ -265,6 +297,15 @@ mod tests {
                 after: Some(4242),
             }
         );
+    }
+
+    #[test]
+    fn a_drive_from_explorers_menu_is_the_drive() {
+        // What `CommandLineToArgvW` makes of `--scan "D:\"`.
+        let launch = parse(args(&["midda-desktop.exe", "--scan", "D:\""]));
+        assert_eq!(launch.open, Some(Open::Folder(PathBuf::from("D:\\"))));
+        let launch = parse(args(&["midda-desktop.exe", "--scan", "D:\\My work"]));
+        assert_eq!(launch.open, Some(Open::Folder(PathBuf::from("D:\\My work"))));
     }
 
     #[test]

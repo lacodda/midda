@@ -1,6 +1,9 @@
+import { useEffect, useState } from 'react'
+
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { RowButton } from '@/components/ui/list-row'
-import type { Volume } from '@/core'
+import { folderMenu, setFolderMenu, type Volume } from '@/core'
 import { formatBytes, formatShare } from '@/format'
 
 interface VolumesProps {
@@ -11,6 +14,48 @@ interface VolumesProps {
   onBrowse: () => void
   /** The reader has a picture of a disk in a file. */
   onPicture: () => void
+}
+
+/**
+ * "Analyze in midda" on Explorer's menu, on or off. midda is a program in a
+ * folder rather than an installed one, so nothing has put it there, and the
+ * reader does from here.
+ */
+function FolderMenu() {
+  /** Unknown until Windows answers; the box is not drawn before. */
+  const [on, setOn] = useState<boolean | null>(null)
+  const [failure, setFailure] = useState<string | null>(null)
+
+  useEffect(() => {
+    folderMenu()
+      .then(setOn)
+      .catch(() => undefined)
+  }, [])
+
+  if (on === null) return null
+  return (
+    <div className="text-xs text-dim">
+      <Checkbox
+        checked={on}
+        onCheckedChange={(next) => {
+          setFailure(null)
+          setFolderMenu(next)
+            .then(setOn)
+            .catch((cause: unknown) => setFailure(String(cause)))
+        }}
+      >
+        Offer “Analyze in midda” when a folder or a drive is right-clicked in Explorer
+      </Checkbox>
+      {/* Said once it is on: somebody who looks for it in the short menu and
+          does not find it takes it for not having worked. */}
+      {on && <p className="mt-1 pl-6">On Windows 11 it is under Show more options, or in the menu Shift and a right click open.</p>}
+      {failure !== null && (
+        <p role="alert" className="mt-1 pl-6 text-bad">
+          {failure}
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** What is used on a volume, when it could be read. */
@@ -126,6 +171,8 @@ export function Volumes({ volumes, onPick, onBrowse, onPicture }: VolumesProps) 
           </span>
         )}
       </div>
+
+      <FolderMenu />
     </div>
   )
 }

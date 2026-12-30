@@ -595,6 +595,16 @@ export function saveAsFile(file: string): Promise<number> {
   return invoke<number>('save_as_file', { file })
 }
 
+/** Whether "Analyze in midda" is on the menu Explorer opens over a folder. */
+export function folderMenu(): Promise<boolean> {
+  return invoke<boolean>('folder_menu')
+}
+
+/** Puts it there or takes it off; whether it is there now. */
+export function setFolderMenu(on: boolean): Promise<boolean> {
+  return invoke<boolean>('set_folder_menu', { on })
+}
+
 export function deleteSnapshot(name: string): Promise<void> {
   return invoke<void>('delete_snapshot', { name })
 }

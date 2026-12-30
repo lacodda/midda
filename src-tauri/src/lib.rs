@@ -7,6 +7,7 @@
 //! keep in step.
 
 mod elevate;
+mod explorer;
 mod own;
 mod session;
 mod volumes;
@@ -23,24 +24,30 @@ pub fn run() {
     if let Some(pid) = launch.after {
         elevate::wait_for(pid);
     }
+    // Where the core says, so the command line keeps the same log and reads
+    // the same rules. The folders are the ones Tauri keeps the WebView's own
+    // data in.
+    let home = Home::of_this_account().unwrap_or_else(|| {
+        let otherwise = std::env::temp_dir().join("midda");
+        Home::at(otherwise.clone(), otherwise)
+    });
+    if midda_core::platform::is_elevated() {
+        elevate::keep_apart(&home);
+    }
 
     let app = tauri::Builder::default()
+        .manage(session::Session::new(&home))
         .setup(|app| {
-            // Where the core says, so the command line keeps the same log
-            // and reads the same rules. The folders are the ones Tauri keeps
-            // the WebView's own data in.
-            let home = Home::of_this_account().unwrap_or_else(|| {
-                let otherwise = std::env::temp_dir().join("midda");
-                Home::at(otherwise.clone(), otherwise)
-            });
-            app.manage(session::Session::new(&home));
             show_if_the_page_never_does(app.handle());
+            std::thread::spawn(explorer::mend);
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())
         .manage(elevate::Pending::new(launch.open))
         .invoke_handler(tauri::generate_handler![
             volumes::list_volumes,
+            explorer::folder_menu,
+            explorer::set_folder_menu,
             session::start_scan,
             session::open_picture,
             session::scan_progress,
