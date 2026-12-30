@@ -8,6 +8,18 @@ last release, which follow [Conventional Commits](https://www.conventionalcommit
 $ git cliff --unreleased --tag vX.Y.Z --prepend CHANGELOG.md
 ```
 
+## [0.20.0] - 2026-12-30
+
+### Documentation
+- Say in the README's status what v0.20 brings
+
+### Features
+- Write a folder as a table, a text or JSON
+- List files that hold the same bytes with `midda copies`
+- Answer an assistant with `midda mcp`
+- Put "Analyze in midda" on Explorer's menu
+- Open the window as it was left
+
 ## [0.19.0] - 2026-12-10
 
 ### Bug Fixes
