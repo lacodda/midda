@@ -51,7 +51,7 @@ So `midda` runs both ways: without elevation it walks the filesystem normally an
 
 ## Status
 
-v0.19.0: a volume read, kept current and explained - what fills it, what grew, how old it is, what can go - and what can go deleted, with a log of how each comes back. The same from a terminal, for a script or a schedule, and a whole disk in one file to look at from another computer. The formats of the index and the rules may change before 1.0; see the [CHANGELOG](https://github.com/lacodda/midda/blob/main/CHANGELOG.md).
+v0.20.0: a volume read, kept current and explained - what fills it, what grew, how old it is, what can go - and what can go deleted, with a log of how each comes back. Asked for from Explorer's menu, from a terminal or by an assistant, and written to a file: whole, as a table or as a text. The formats of the index and the rules may change before 1.0; see the [CHANGELOG](https://github.com/lacodda/midda/blob/main/CHANGELOG.md).
 
 ## License
 
