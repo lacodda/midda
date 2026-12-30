@@ -164,42 +164,47 @@ impl Report {
                     frees: share.frees,
                 })
                 .collect(),
-            root: entry(tree, ROOT, asked.top, asked.depth),
+            root: Entry::of(tree, ROOT, asked.top, asked.depth),
         }
     }
 }
 
-fn entry(tree: &Tree, id: NodeId, top: usize, depth: usize) -> Entry {
-    let node = tree.node(id);
-    let (children, more) = if depth == 0 || !node.is_directory() {
-        (None, None)
-    } else {
-        let ordered = tree.children_by_size(id, SizeBasis::Allocated);
-        let (listed, rest) = ordered.split_at(top.min(ordered.len()));
-        let mut size = Size::zero();
-        for &child in rest {
-            size.add(tree.node(child).size);
+impl Entry {
+    /// The entry `id` of `tree`, with the `top` largest of what is in it,
+    /// `depth` levels down.
+    #[must_use]
+    pub fn of(tree: &Tree, id: NodeId, top: usize, depth: usize) -> Self {
+        let node = tree.node(id);
+        let (children, more) = if depth == 0 || !node.is_directory() {
+            (None, None)
+        } else {
+            let ordered = tree.children_by_size(id, SizeBasis::Allocated);
+            let (listed, rest) = ordered.split_at(top.min(ordered.len()));
+            let mut size = Size::zero();
+            for &child in rest {
+                size.add(tree.node(child).size);
+            }
+            (
+                Some(listed.iter().map(|&child| Self::of(tree, child, top, depth - 1)).collect()),
+                (!rest.is_empty()).then_some(More {
+                    count: rest.len() as u64,
+                    size,
+                }),
+            )
+        };
+        Self {
+            name: node.name.clone(),
+            path: tree.path_of(id).to_string_lossy().into_owned(),
+            kind: node.kind,
+            size: node.size,
+            entries: node.entries,
+            modified: node.subtree_modified.and_then(epoch_millis),
+            accessed: node.accessed.and_then(epoch_millis),
+            traits: named(node.traits),
+            names: node.links,
+            children,
+            more,
         }
-        (
-            Some(listed.iter().map(|&child| entry(tree, child, top, depth - 1)).collect()),
-            (!rest.is_empty()).then_some(More {
-                count: rest.len() as u64,
-                size,
-            }),
-        )
-    };
-    Entry {
-        name: node.name.clone(),
-        path: tree.path_of(id).to_string_lossy().into_owned(),
-        kind: node.kind,
-        size: node.size,
-        entries: node.entries,
-        modified: node.subtree_modified.and_then(epoch_millis),
-        accessed: node.accessed.and_then(epoch_millis),
-        traits: named(node.traits),
-        names: node.links,
-        children,
-        more,
     }
 }
 

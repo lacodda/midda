@@ -244,8 +244,17 @@ pub fn markdown(report: &Report) -> String {
     let mut out = report.brief.clone();
     if report.root.children.as_ref().is_some_and(|children| !children.is_empty()) {
         out.push_str("\n**The largest in it**\n\n");
-        largest(&report.root, report.root.size.allocated, 0, &mut out);
+        out.push_str(&entries(&report.root));
     }
+    out
+}
+
+/// The entries listed in `entry` as a list in Markdown, each with its size
+/// and what share of `entry` that is. Empty for a file.
+#[must_use]
+pub fn entries(entry: &Entry) -> String {
+    let mut out = String::new();
+    largest(entry, entry.size.allocated, 0, &mut out);
     out
 }
 

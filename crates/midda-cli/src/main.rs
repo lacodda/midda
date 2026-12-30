@@ -17,6 +17,7 @@
 mod clean;
 mod copies;
 mod interrupt;
+mod mcp;
 mod output;
 mod progress;
 mod scan;
@@ -50,6 +51,10 @@ enum Command {
     /// List your files that hold the same bytes, a megabyte or more each.
     /// Looks, and changes nothing.
     Copies(Copies),
+    /// Answer an assistant that speaks the Model Context Protocol, over
+    /// standard input and output: started by its program, not by hand. Looks,
+    /// and changes nothing.
+    Mcp,
 }
 
 #[derive(Args)]
@@ -136,6 +141,7 @@ fn main() -> ExitCode {
         Command::Scan(asked) => scan::run(asked, Home::of_this_account().as_ref(), &mut output),
         Command::Clean(asked) => clean::run(asked, Home::of_this_account().as_ref(), &mut output),
         Command::Copies(asked) => copies::run(asked, Home::of_this_account().as_ref(), &mut output),
+        Command::Mcp => mcp::run(Home::of_this_account()),
     };
     match outcome {
         Ok(Done::Whole) => ExitCode::SUCCESS,

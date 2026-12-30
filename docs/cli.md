@@ -12,6 +12,7 @@ put the folder in `PATH` to type `midda` anywhere.
 > midda scan D: --json
 > midda clean C:\Projects --rules node_modules --dry-run
 > midda copies C:\Users\ada
+> midda mcp
 ```
 
 Every command prints for a person, and with `--json` one JSON document for a
@@ -175,6 +176,46 @@ the others.
 # Every copy that is not the one kept
 (midda copies C:\Users\ada --top 1000 --json | ConvertFrom-Json).sets.files | Where-Object { -not $_.kept } | Select-Object path
 ```
+
+## `midda mcp`
+
+A server for an assistant that speaks the [Model Context
+Protocol](https://modelcontextprotocol.io): the assistant's program starts it and
+asks over standard input and output. In Claude Code:
+
+```console
+claude mcp add midda -- midda mcp
+```
+
+In a program that keeps its servers in a JSON file:
+
+```json
+{ "mcpServers": { "midda": { "command": "midda", "args": ["mcp"] } } }
+```
+
+Then ask it why the disk is full, what of it could go, what grew this week.
+
+| Tool | |
+| --- | --- |
+| `disks` | The drives and how full each is, and the folders midda has a picture of. |
+| `overview` | Why a drive or folder is as full as it is, and its largest entries. |
+| `folder` | The largest entries of any folder, up to six levels down. |
+| `could_go` | What the rules find that can be deleted, and how it comes back. `older_than_days` leaves out what was written to lately. |
+| `grew` | What grew and what was freed since an earlier picture, and at what pace. `days` picks the picture. |
+
+An answer comes from the freshest picture there is: the one the window saved when
+it last had the folder open, or one read for an earlier question. It begins with
+how old that is, and `read_again` has the disk read instead.
+
+**It only looks.** No tool deletes, moves or changes a file, and nothing it reads
+is saved. The assistant is told to leave deleting to you: the window and `midda
+clean` ask first, and keep a log.
+
+What it answers goes to the assistant, and with it wherever the assistant runs:
+the names of folders and files, their sizes and dates, and of what could go the
+line the window shows of it - where a shortcut leads, what program an installer
+is of, the remote of a repository, without the password if its address has one.
+Never what is in a file of yours.
 
 ## A disk in a file
 

@@ -33,6 +33,8 @@ The name comes from *midden* — the archaeological refuse layer. A disk is stra
 
 **From a terminal, too.** `midda scan D: --json` for a script, `midda clean C:\Projects --rules node_modules --dry-run` for a build server or the task scheduler: the same rules, the same log, and nothing deleted where nobody was asked. `midda scan --out disk.midx` writes a whole disk into one file, and the window opens it on another computer - a colleague's laptop, a server - to look at and no more; `--out disk.csv` is a table of the largest entries, and `--markdown` a text to ask an assistant about. The window saves the same files. See [the command line](https://github.com/lacodda/midda/blob/main/docs/cli.md).
 
+**Or ask an assistant.** `claude mcp add midda -- midda mcp` gives Claude Code - or any assistant that speaks the Model Context Protocol - what the window knows: why the disk is full, what could go and what brings it back, what grew since last week. It only looks: deleting stays with you.
+
 **Deleting, written down.** Pick what can go - an entry, or a whole group - and confirm one list that names both ways: what comes back as it was is deleted for good, since the Recycle Bin would only move it; what may not goes to the bin, and is never deleted instead when the bin will not take it. Deleting a careful one for good is asked about twice. Every deletion is measured and logged with how it comes back: `pnpm install`, and the folder to run it in.
 
 ## Install
